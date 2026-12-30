@@ -28,7 +28,7 @@ export const LABEL = 66;
 export const NAME = 26;
 const RATIO = 1.42;
 // The height of the buttons that turn the stack, large enough for a finger.
-export const PAGER = 44;
+const PAGER = 44;
 // How close to the basket counts as over it.
 const NEAR = 64;
 // The least width of a long card in a comparison.
@@ -454,6 +454,7 @@ export class Engine {
   }
   draw() {
     const { rtl, view, compared, archived } = this.layout;
+    const side = rtl ? -1 : 1;
     const shown = this.shown();
     for (const [id, { x, y, w, h, p, s, r, m, n, o, z }] of shown) {
       const element = this.elements.get(id);
@@ -467,7 +468,7 @@ export class Engine {
       const down = y - (h * (1 - s)) / 2;
       const style = [
         // One that is out of sight would still give the page something to scroll to.
-        `transform:translate(${(rtl ? -start : start).toFixed(2)}px,${(seen && down).toFixed(2)}px) scale(${s.toFixed(4)}) rotate(${(rtl ? -r : r).toFixed(2)}deg)`,
+        `transform:translate(${(start * side).toFixed(2)}px,${(seen && down).toFixed(2)}px) scale(${s.toFixed(4)}) rotate(${(r * side).toFixed(2)}deg)`,
         ...(moving ? ['will-change:transform'] : []),
         `width:${Math.max(1, w).toFixed(2)}px`,
         `height:${Math.max(1, h).toFixed(2)}px`,
@@ -489,7 +490,7 @@ export class Engine {
     for (const [index, id] of compared.entries()) {
       const { x, h } = shown.get(id)!;
       const lifted = this.held?.ids[0] === id;
-      this.lay.style.setProperty(`--x-${id}`, `${((x - this.column(index)) * (rtl ? -1 : 1)).toFixed(2)}px`);
+      this.lay.style.setProperty(`--x-${id}`, `${((x - this.column(index)) * side).toFixed(2)}px`);
       this.lay.style.setProperty(`--o-${id}`, lifted ? '0' : clamp(1.2 - Math.abs(this.tall - h) / 90).toFixed(3));
     }
   }

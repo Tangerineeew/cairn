@@ -9,13 +9,14 @@ export type Verdict = { best: boolean; reasons: Reason[]; converted: number | nu
 export const unarchived = (candidates: Candidate[]) => candidates.filter(({ archived_at: at }) => !at);
 
 // What a candidate has there. A checkbox is either checked or not, so it always has a value.
-export const valueIn = ({ id, type }: Criterion, { values }: Candidate): Value | undefined => values[id] ?? (type === 'bool' ? false : undefined);
+export const valueIn = ({ id, type }: Criterion, { values }: Candidate): Value | undefined =>
+  values[id] ?? (type === 'bool' ? false : undefined);
 
 // About as many Latin letters as it is wide: a Chinese one takes the room of two.
 const wide = (text: string) => [...text].reduce((sum, letter) => sum + (/[\u2e80-\uffef]/.test(letter) ? 2 : 1), 0);
 const SHORT = 24;
 // What stands on one line: `beside` is a line somebody made, and the others follow from what is in them.
-export type Run<T> = { kind: 'line-of' | 'ticks' | 'whole' | 'beside'; line: string; criteria: T[] };
+type Run<T> = { kind: 'line-of' | 'ticks' | 'whole' | 'beside'; line: string; criteria: T[] };
 // Which criteria share a line, in the order they have: those that were put on one, and otherwise checkboxes with checkboxes, and what is
 // short with what is short. A text counts as that until a candidate has a long one there, so it is told from what people write, not from
 // which criterion it is.

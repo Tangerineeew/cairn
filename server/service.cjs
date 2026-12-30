@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { Problem, fail, valid, maybe, now } = require('./common.cjs');
 const { openTrip, comparisonOf, candidateOf, showsEdit, requireEdit, canBook, roster, refused } = require('./access.cjs');
-const { one, insert, update, removeCandidates, removeComparisons } = require('./store.cjs');
+const { one, insert, insertInto, update, removeCandidates, removeComparisons } = require('./store.cjs');
 const { platformOf, readLink } = require('./links.cjs');
 const { searchPlaces } = require('./places.cjs');
 const { thumbs, picture, addPicture, addPart, savePictures } = require('./pictures.cjs');
@@ -153,7 +153,8 @@ async function saveComparison({ ctx, trip, user, input }) {
   };
   if (input.id) {
     const { id } = await comparisonOf(ctx, trip, input.id);
-    await ctx.db.tx([update('comparisons', id, fields), ...(await criteriaOps(ctx, id, input))]);
+    const { results } = await ctx.db.tx([update('comparisons', id, fields), ...(await criteriaOps(ctx, id, input))]);
+    if (!results[0].changes) fail(404, 'gone', 'comparison');
     return { id };
   }
   const { count } = await one(ctx, 'SELECT COUNT(*) AS count FROM comparisons WHERE trip_id = ?', trip.id);
@@ -174,6 +175,8 @@ async function deleteComparison({ ctx, trip, input }) {
   await ctx.db.tx(removeComparisons('id = ?', id));
   return { id };
 }
+
+const marks = (list) => list.map(() => '?').join();
 
 // `criteria` is the list as it stands in the form: a new one without an id, one that changed with all its fields, and any other as its id
 // alone, with its `line` where only that changed. What was taken out is in `removed`; what somebody else added meanwhile goes behind, and
@@ -203,44 +206,51 @@ async function criteriaOps(ctx, comparisonId, { criteria = [], removed = [] }) {
   const cells = changed.some(refits)
     ? await ctx.db.query('SELECT cells.* FROM cells JOIN criteria ON criteria.id = criterion_id WHERE comparison_id = ?', comparisonId)
     : [];
+  // What each change of a criterion clears, as pairs with the candidate.
+  const lost = [];
+  const ops = changed.flatMap(({ id, known, input, line }, position) => {
+    const fields = { ...(input && criterionFields(input)), line, position };
+    if (!known) return [insertInto('comparisons', comparisonId, 'criteria', { id, comparison_id: comparisonId, ...fields })];
+    if (!refits({ id, known, input })) return [update('criteria', id, fields)];
+    const own = cells.filter((cell) => cell.criterion_id === id);
+    return [...refit(id, criterionRow(fields), own, input, lost), update('criteria', id, fields)];
+  });
+  // Few statements, however many criteria: TREK takes 100 at once.
   return [
-    ...gone.flatMap(({ id }) => [
-      { sql: 'DELETE FROM cells WHERE criterion_id = ?', args: [id] },
-      { sql: 'DELETE FROM criteria WHERE id = ?', args: [id] },
-    ]),
-    ...changed.flatMap(({ id, known, input, line }, position) => {
-      const fields = { ...(input && criterionFields(input)), line, position };
-      if (!known) return [insert('criteria', { id, comparison_id: comparisonId, ...fields })];
-      return [
-        ...(refits({ id, known, input }) ? refit(id, criterionRow(fields), cells.filter((cell) => cell.criterion_id === id), input) : []),
-        update('criteria', id, fields),
-      ];
-    }),
+    ...(gone.length
+      ? ['cells WHERE criterion_id', 'criteria WHERE id'].map((where) => ({
+          sql: `DELETE FROM ${where} IN (${marks(gone)})`,
+          args: gone.map(({ id }) => id),
+        }))
+      : []),
+    ...(lost.length
+      ? [{
+          sql: `DELETE FROM cells WHERE (criterion_id, candidate_id) IN
+            (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))`,
+          args: [JSON.stringify(lost)],
+        }]
+      : []),
+    ...ops,
   ];
 }
 
-function refit(id, criterion, cells, { renamed = [], clears = [] }) {
+function refit(id, criterion, cells, { renamed = [], clears = [] }, lost) {
   if (!Array.isArray(renamed) || !renamed.every(Array.isArray) || !Array.isArray(clears)) fail(400, 'invalid', 'options');
   const names = new Map(renamed);
   const now = cells.map((cell) => ({ ...cell, ...carried(criterion, JSON.parse(cell.value), names), was: cell.value }));
   if (now.some(({ whole: fits, candidate_id: of }) => !fits && !clears.includes(of))) fail(400, 'option_used', 'options');
-  const lost = now.filter(({ value }) => value === undefined);
+  lost.push(...now.filter(({ value }) => value === undefined).map((cell) => [id, cell.candidate_id]));
   // By what it was: candidates often have the same.
   const changed = [
     ...new Map(now.filter(({ value }) => value !== undefined).map(({ was, value }) => [was, JSON.stringify(value)])),
   ].filter(([was, value]) => was !== value);
-  const marks = (list) => list.map(() => '?').join();
-  return [
-    lost.length && {
-      sql: `DELETE FROM cells WHERE criterion_id = ? AND candidate_id IN (${marks(lost)})`,
-      args: [id, ...lost.map((cell) => cell.candidate_id)],
-    },
-    // All in one statement, so two options can trade their names.
-    changed.length && {
-      sql: `UPDATE cells SET value = CASE value ${changed.map(() => 'WHEN ? THEN ?').join(' ')} END WHERE criterion_id = ? AND value IN (${marks(changed)})`,
-      args: [...changed.flat(), id, ...changed.map(([was]) => was)],
-    },
-  ].filter(Boolean);
+  if (!changed.length) return [];
+  // All in one statement, so two options can trade their names.
+  return [{
+    sql: `UPDATE cells SET value = CASE value ${changed.map(() => 'WHEN ? THEN ?').join(' ')} END
+      WHERE criterion_id = ? AND value IN (${marks(changed)})`,
+    args: [...changed.flat(), id, ...changed.map(([was]) => was)],
+  }];
 }
 
 // The options somebody typed while filling in a candidate, which its criterion does not have yet.
@@ -251,26 +261,26 @@ function newOptions({ type, options }, raw) {
   return added.map((option) => (string(option, LENGTHS.option) === option ? option : fail(400, 'invalid', 'option')));
 }
 // By what the criterion has by then, as somebody else may be adding theirs.
-const addOptions = (id, added) => {
+const addOptions = ({ id, type }, candidateId, added) => {
   const fresh = 'FROM json_each(?) WHERE value NOT IN (SELECT value FROM json_each(options))';
   const joined = (column, value) =>
     `${column} = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(${column}) UNION ALL SELECT ${value} ${fresh}))`;
   return {
     sql: `UPDATE criteria SET ${joined('options', 'value')},
-      ${joined('colors', `(json_array_length(options) + ROW_NUMBER() OVER (ORDER BY key) - 1) % ${OPTIONS.colours}`)} WHERE id = ?`,
-    args: [JSON.stringify(added), JSON.stringify(added), id],
+      ${joined('colors', `(json_array_length(options) + ROW_NUMBER() OVER (ORDER BY key) - 1) % ${OPTIONS.colours}`)}
+      WHERE id = ? AND type = ? AND EXISTS (SELECT 1 FROM candidates WHERE id = ?)`,
+    args: [JSON.stringify(added), JSON.stringify(added), id, type, candidateId],
   };
 };
 
-// Only the fields that were sent change, so two people editing different parts do not undo each other.
+// Only the fields that were sent change, so two people editing different parts do not undo each other. `unsaved` has the criteria whose
+// values were not written, as somebody deleted them or changed their type.
 async function saveCandidate({ ctx, trip, user, input }) {
   const existing = input.id ? await candidateOf(ctx, trip, input.id) : null;
-  const { id: comparisonId } = existing
-    ? { id: existing.comparison_id }
-    : await comparisonOf(ctx, trip, input.comparison_id);
+  const comparison = existing ? null : await comparisonOf(ctx, trip, input.comparison_id);
+  const comparisonId = existing?.comparison_id ?? comparison.id;
   const id = existing?.id ?? randomUUID();
   const fields = {};
-  const ops = [];
   const take = (name, check) => {
     if (name in input) fields[name] = maybe(input[name], check, name);
   };
@@ -281,12 +291,13 @@ async function saveCandidate({ ctx, trip, user, input }) {
   take('notes', (notes) => string(notes, LENGTHS.notes));
   for (const name of STAY_TIMES) take(name, clock);
   for (const name of BOOKING_TIMES) take(name, moment);
-  const booked = { ...existing, ...fields };
-  if (!momentsFit(booked.reservation_time, booked.reservation_end_time)) fail(400, 'invalid', 'reservation_end_time');
+  const timed = BOOKING_TIMES.some((name) => name in input);
+  if (timed && !momentsFit({ ...existing, ...fields }, existing ?? comparison)) fail(400, 'invalid', 'reservation_end_time');
   take('lat', (lat) => finite(lat, -90, 90));
   take('lng', (lng) => finite(lng, -180, 180));
   if (((fields.lat ?? null) === null) !== ((fields.lng ?? null) === null)) fail(400, 'invalid', 'coordinates');
-  if (existing && Object.keys(fields).length) ops.unshift(update('candidates', id, fields));
+  // The id as well, so that there is always something to write and it shows whether the candidate is still there.
+  let own = update('candidates', id, { id, ...fields });
   if (!existing) {
     const { count, last } = await one(
       ctx,
@@ -294,21 +305,24 @@ async function saveCandidate({ ctx, trip, user, input }) {
       comparisonId,
     );
     if (count >= MAX.candidates) fail(400, 'too_many', 'candidates');
-    ops.unshift(
-      insert('candidates', {
-        id,
-        comparison_id: comparisonId,
-        ...fields,
-        position: (last ?? -1) + 1,
-        created_by: user.id,
-        created_at: now(),
-      }),
-    );
+    own = insertInto('comparisons', comparisonId, 'candidates', {
+      id,
+      comparison_id: comparisonId,
+      ...fields,
+      position: (last ?? -1) + 1,
+      created_by: user.id,
+      created_at: now(),
+    });
   }
-  await ctx.db.tx([...ops, ...(await cellOps(ctx, comparisonId, id, input.values ?? {}))]);
-  return { id };
+  const values = input.values ?? {};
+  const cells = await cellOps(ctx, comparisonId, id, values);
+  const { results: [written, ...others] } = await ctx.db.tx([own, ...cells.map(({ op }) => op)]);
+  if (!written.changes) fail(404, 'gone', 'candidate');
+  const saved = cells.filter((_, index) => others[index].changes).map(({ criterion }) => criterion);
+  return { id, unsaved: Object.keys(values).filter((criterion) => values[criterion] !== null && !saved.includes(criterion)) };
 }
 
+// Each with the criterion it is for. One that is gone has none.
 async function cellOps(ctx, comparisonId, candidateId, values) {
   if (!Object.keys(values).length) return [];
   const criteria = new Map((await criteriaOf(ctx, comparisonId)).map((criterion) => [criterion.id, criterion]));
@@ -319,9 +333,10 @@ async function cellOps(ctx, comparisonId, candidateId, values) {
     ]),
   );
   return Object.entries(values).flatMap(([id, raw]) => {
-    const criterion = criteria.get(id) ?? fail(404, 'gone', 'criterion');
+    const criterion = criteria.get(id);
+    if (!criterion) return [];
     if (raw === null)
-      return { sql: 'DELETE FROM cells WHERE candidate_id = ? AND criterion_id = ?', args: [candidateId, id] };
+      return { criterion: id, op: { sql: 'DELETE FROM cells WHERE candidate_id = ? AND criterion_id = ?', args: [candidateId, id] } };
     const added = newOptions(criterion, raw);
     let value = valid(checkValue({ ...criterion, options: [...criterion.options, ...added] }, raw), criterion.type);
     // A price is as old as its last change, not as the last time the form around it was saved.
@@ -330,11 +345,13 @@ async function cellOps(ctx, comparisonId, candidateId, values) {
       value = { ...value, at: at && JSON.stringify(before) === JSON.stringify(value) ? at : now() };
     }
     const cell = {
-      sql: `INSERT INTO cells (candidate_id, criterion_id, value) VALUES (?, ?, ?)
+      sql: `INSERT INTO cells (candidate_id, criterion_id, value)
+      SELECT candidates.id, criteria.id, ? FROM candidates JOIN criteria USING (comparison_id)
+      WHERE candidates.id = ? AND criteria.id = ? AND type = ?
       ON CONFLICT (candidate_id, criterion_id) DO UPDATE SET value = excluded.value`,
-      args: [candidateId, id, JSON.stringify(value)],
+      args: [JSON.stringify(value), candidateId, id, criterion.type],
     };
-    return added.length ? [addOptions(id, added), cell] : [cell];
+    return [...(added.length ? [addOptions(criterion, candidateId, added)] : []), cell].map((op) => ({ criterion: id, op }));
   });
 }
 
@@ -390,20 +407,27 @@ async function saveOpinion({ ctx, trip, user, input }) {
   const { id } = await candidateOf(ctx, trip, input.candidate_id);
   if ('comment' in input) {
     const comment = maybe(input.comment, (text) => string(text, LENGTHS.reason), 'comment');
-    const mine = 'WHERE candidate_id = ? AND user_id = ?';
-    if (!(await one(ctx, `SELECT 1 FROM opinions ${mine}`, id, user.id))) fail(404, 'gone', 'score');
-    await ctx.db.exec(`UPDATE opinions SET comment = ?, updated_at = ? ${mine}`, comment, now(), id, user.id);
+    const { changes } = await ctx.db.exec(
+      'UPDATE opinions SET comment = ?, updated_at = ? WHERE candidate_id = ? AND user_id = ?',
+      comment,
+      now(),
+      id,
+      user.id,
+    );
+    if (!changes) fail(404, 'gone', 'score');
   } else if (input.score === null)
     await ctx.db.exec('DELETE FROM opinions WHERE candidate_id = ? AND user_id = ?', id, user.id);
-  else
-    await ctx.db.exec(
-      `INSERT INTO opinions (candidate_id, user_id, score, updated_at) VALUES (?, ?, ?, ?)
+  else {
+    const { changes } = await ctx.db.exec(
+      `INSERT INTO opinions (candidate_id, user_id, score, updated_at) SELECT id, ?, ?, ? FROM candidates WHERE id = ?
       ON CONFLICT (candidate_id, user_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at`,
-      id,
       user.id,
       valid(whole(input.score, 0, 10), 'score'),
       now(),
+      id,
     );
+    if (!changes) fail(404, 'gone', 'candidate');
+  }
   return { id };
 }
 
@@ -460,7 +484,7 @@ async function select({ ctx, trip, user, input }) {
 
 const rates = async ({ ctx, trip }) => ({
   base: currencyOf(trip),
-  rates: await ctx.rates.get(currencyOf(trip)).catch(() => null),
+  rates: await ctx.rates.get(currencyOf(trip)),
 });
 
 // `edit` needs the trip's own edit right, `changes` tells everyone who has the tab open, unless it says otherwise for this result.

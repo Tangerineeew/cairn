@@ -3,7 +3,7 @@ import { notify } from './ui';
 import { archiver } from './card';
 import { unarchived } from './derive';
 import { post, type Candidate, type Comparison, type Filing, type Member } from './api';
-import { t } from './i18n';
+import { many, t } from './i18n';
 import { goesRound, moved, type View } from './engine';
 
 type Screen = { of: string; view: View; at: string | null; picked: string[] };
@@ -76,7 +76,7 @@ export function useBoard({
 
   const several = (ids: string[]) =>
     ids.length > 1
-      ? t(` ${ids.length} 个候选`, `${ids.length} candidates`)
+      ? t(` ${ids.length} 个候选`, many(ids.length, 'candidate'))
       : t(`“${find(ids[0])?.name}”`, `“${find(ids[0])?.name}”`);
   const by = (id: string) => archiver(find(id)!, { members });
   function tellArchived(ids: string[]) {
@@ -165,7 +165,10 @@ export function useBoard({
     history.current.push(step);
     notify(
       'success',
-      t(`已恢复${several(back)}，分数和理由均已保留`, `Restored ${several(back)} with its scores and reasons`),
+      t(
+        `已恢复${several(back)}，分数和理由均已保留`,
+        `Restored ${several(back)} with ${back.length > 1 ? 'their' : 'its'} scores and reasons`,
+      ),
       undoable,
     );
     if (!(await sendRestore(back))) forget(back, (other) => other === step);
@@ -173,9 +176,11 @@ export function useBoard({
   // Only the candidates of that step go back; whatever else changed meanwhile, by anyone, stays.
   async function undo() {
     if (!canEdit) return;
-    const step = history.current.filter(({ undoing }) => !undoing).at(-1);
+    // What is deleted can be neither archived nor restored any more.
+    const step = history.current.filter((one) => !one.undoing && one.ids.some((id) => find(id))).at(-1);
     if (!step) return notify('success', t('没有可撤销的操作', 'Nothing to undo'));
-    const { action, ids, before, reasons } = step;
+    const { action, before, reasons } = step;
+    const ids = step.ids.filter((id) => find(id));
     // It keeps its place until TREK has answered, so that a failed one can be tried again in its turn.
     step.undoing = true;
     if (action === 'archive' && before.of === stored.id && (before.view === view || view === 'overview'))
@@ -202,7 +207,6 @@ export function useBoard({
     try {
       removed.current.add(id);
       await post('delete-candidate', trip, { id });
-      forget([id]);
       notify('success', t(`已永久删除“${name}”`, `Deleted “${name}” permanently`));
     } catch (failure) {
       removed.current.delete(id);
@@ -210,8 +214,11 @@ export function useBoard({
     }
     await load();
   }
-  const explain = (id: string, reason: string) =>
-    send([id], () => ({ ...find(id)!, archive_reason: reason || null }), 'archive-reason', { id, reason });
+  // Only its filing, so what others change about it meanwhile shows at once.
+  function explain(id: string, reason: string) {
+    const { archived_at, archived_by } = find(id)!;
+    return send([id], () => ({ archived_at, archived_by, archive_reason: reason || null }), 'archive-reason', { id, reason });
+  }
 
   // What others did meanwhile. Something being looked at says so on its own card.
   const seen = useRef({ stored, shown });
@@ -225,7 +232,10 @@ export function useBoard({
     if (deleted.length)
       notify(
         'success',
-        t(`“${deleted.join('”、“')}”已被永久删除`, `“${deleted.join('”, “')}” was deleted permanently`),
+        t(
+          `“${deleted.join('”、“')}”已被永久删除`,
+          `“${deleted.join('”, “')}” ${deleted.length > 1 ? 'were' : 'was'} deleted permanently`,
+        ),
       );
     const taken = stored.candidates
       .filter(
@@ -245,15 +255,21 @@ export function useBoard({
       if (view !== 'compare') return go({ view: 'overview' });
       go({ picked: without(picked, [id]) });
       if (picked.length === 2 && !find(id)?.archived_at)
-        notify('success', t('对比至少需要两个候选，已返回总览', 'A comparison needs at least two candidates'));
+        notify(
+          'success',
+          t(
+            '对比至少需要两个候选，已返回总览',
+            'A comparison needs at least two candidates, so you are back in the overview',
+          ),
+        );
     },
     pick: (id: string) => go({ picked: picked.includes(id) ? without(picked, [id]) : [...picked, id] }),
     pickAll: () => go({ picked: row }),
     clear: () => go({ picked: [], view: view === 'compare' ? 'overview' : view }),
     compare(also: string | null = null) {
-      const ids = picked.length > 1 || !also ? picked : [...new Set([...picked, also])];
+      const ids = row.filter((id) => picked.includes(id) || (picked.length < 2 && id === also));
       if (ids.length < 2) return notify('success', t('请至少选择两个候选', 'Select at least two candidates'));
-      go({ view: 'compare', picked: row.filter((id) => ids.includes(id)) });
+      go({ view: 'compare', picked: ids });
     },
     placeOf: (id: string) => picked.indexOf(id),
     // To another place among the compared ones.

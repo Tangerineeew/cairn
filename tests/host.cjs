@@ -26,7 +26,8 @@ const CATEGORIES = [
 ];
 
 // The SDK's own mock host, with a real SQLite database behind `ctx.db` in place of its recorder. `route(userId, …)` answers like
-// TREK's proxy would for that person; `fault` makes one host call fail, before or after it did its work.
+// TREK's proxy would for that person; `fault` makes one host call fail, before or after it did its work, and `meanwhile` has somebody else
+// do something right before the statement it names.
 async function setup(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -73,7 +74,7 @@ async function setup(t) {
     if (file.startsWith(path.resolve(__dirname, '../server'))) delete require.cache[file];
   const fresh = require('../server/index.js');
   // `config` is what the admin has set, `logs` what the plugin wrote for them.
-  const world = { config: {}, logs: [], db, trips, users, fault: null, busy: 0, broadcasts: 0, assigned: 0, migrated: new Set() };
+  const world = { config: {}, logs: [], db, trips, users, fault: null, busy: 0, meanwhile: null, broadcasts: 0, migrated: new Set() };
 
   function hostFor(userId) {
     const host = createMockHost({
@@ -83,7 +84,7 @@ async function setup(t) {
       trips,
       users,
       categories: CATEGORIES,
-      ratesResult: { USD: 0.0064, EUR: 0.0058, CNY: 0.046 },
+      ratesResult: { JPY: 163, USD: 0.0064, EUR: 0.0058, CNY: 0.046 },
     });
     for (const ctx of [host.ctx, host.userlessCtx]) ctx.log = { ...ctx.log, warn: (text) => world.logs.push(text) };
     const own = {
@@ -121,6 +122,11 @@ async function setup(t) {
             throw new Error('HOST_ERROR: rate limit exceeded — slow down ctx.* calls');
           }
           await checked(...args);
+          const { before, act } = world.meanwhile ?? {};
+          if (before?.test(JSON.stringify(args))) {
+            world.meanwhile = null;
+            await act();
+          }
           return own[name](...args);
         };
       }
@@ -129,26 +135,31 @@ async function setup(t) {
       ['places', 'create'],
       ['places', 'update'],
       ['accommodations', 'create'],
+      ['accommodations', 'update'],
       ['itinerary', 'assign'],
+      ['itinerary', 'unassign'],
       ['reservations', 'create'],
+      ['reservations', 'update'],
+      ['rates', 'get'],
+      ['users', 'getById'],
     ]) {
       const real = host.ctx[area][name].bind(host.ctx[area]);
       host.ctx[area][name] = async (...args) => {
         const fault = world.fault?.at === `${area}.${name}` ? world.fault : null;
         if (fault) world.fault = null;
         if (fault?.busy) world.busy = fault.busy;
-        if (fault?.when === 'before') throw new Error('HOST_ERROR: connection lost');
+        if (fault?.when === 'before') throw new Error(fault.says ?? 'HOST_ERROR: connection lost');
         const result = await real(...args);
-        if (area === 'itinerary') {
-          world.assigned += 1;
-          trips[args[0]].days
-            .find(({ id }) => id === args[1])
-            .assignments.push({ id: world.assigned, place_id: args[2] });
-        }
+        if (name === 'assign') trips[args[0]].days.find(({ id }) => id === args[1]).assignments.push(result);
+        if (name === 'unassign')
+          for (const day of trips[args[0]].days) day.assignments = day.assignments.filter(({ id }) => id !== args[1]);
         if (fault?.when === 'after') throw new Error('HOST_ERROR: connection lost');
         return result;
       };
     }
+    // Without the owner, as in TREK.
+    const everyone = host.ctx.trips.members.bind(host.ctx.trips);
+    host.ctx.trips.members = async (trip) => (await everyone(trip)).filter(({ id }) => id !== trips[trip].data.user_id);
     const broadcast = host.ctx.ws.broadcastToTrip.bind(host.ctx.ws);
     host.ctx.ws.broadcastToTrip = async (...args) => {
       world.broadcasts += 1;
@@ -187,7 +198,8 @@ async function setup(t) {
   return world;
 }
 
-// Replaces the network under the plugin's fetch: `pages` maps an address, or only its host, to what it answers, `addresses` a host to its DNS answer.
+// Replaces the network under the plugin's fetch: `pages` maps an address, or only its host, to what it answers, `addresses` a host to its
+// DNS answer. One that `hangs` never answers, and ends with its signal, in the words of Node.
 function network(t, pages, addresses = {}) {
   const asked = [];
   const answerTo = (url) => pages[url.href] ?? pages[url.hostname];
@@ -200,8 +212,13 @@ function network(t, pages, addresses = {}) {
     asked.push(url.href);
     asked.headers.push(options.headers);
     const sent = new EventEmitter();
-    sent.end = () => {
-      const { status = 200, headers = {}, body = '', error } = answerTo(url) ?? { status: 404 };
+    const answer = () => {
+      const { status = 200, headers = {}, body = '', error, hangs } = answerTo(url) ?? { status: 404 };
+      const { signal } = options;
+      if (hangs)
+        return signal.addEventListener('abort', () =>
+          sent.emit('error', Object.assign(new Error('The operation was aborted', { cause: signal.reason }), { name: 'AbortError', code: 'ABORT_ERR' })),
+        );
       if (error) return queueMicrotask(() => sent.emit('error', error));
       const response = Readable.from(body.length ? [Buffer.from(body)] : []);
       queueMicrotask(() =>
@@ -213,6 +230,13 @@ function network(t, pages, addresses = {}) {
         ),
       );
     };
+    // As Node does for a socket: with all addresses, or with the one of a family.
+    sent.end = () =>
+      options.lookup(url.hostname, { all: true }, (error, found) =>
+        options.lookup(url.hostname, { family: found?.[0].family }, (failed, address) =>
+          error || failed || address !== found[0].address ? sent.emit('error', error ?? failed ?? new Error('two answers')) : answer(),
+        ),
+      );
     return sent;
   });
   return asked;

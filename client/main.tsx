@@ -124,11 +124,10 @@ function App({ trip, phone }: { trip: string; phone: boolean }) {
         ((await window.trek.session?.get('comparison', { scope: 'trip' }).catch(() => null)) as string | null) ?? null;
       await load();
     })();
-    get<Rates>('rates', trip).then(setRates, () => setRates(null));
     // Our own changes, and the trip rows that decide whether a choice is still in the trip.
     let timer = 0;
     const stop = window.trek.onEvent((event) => {
-      if (!/^plugin:|^(place|accommodation|member|trip):/.test(event)) return;
+      if (!/^plugin:|^(place|accommodation|reservation|member|trip):/.test(event)) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void load(), 250);
     });
@@ -137,6 +136,10 @@ function App({ trip, phone }: { trip: string; phone: boolean }) {
       window.clearTimeout(timer);
     };
   }, [trip, load]);
+  const currency = state?.trip.currency;
+  useEffect(() => {
+    if (currency) get<Rates>('rates', trip).then(setRates, () => setRates(null));
+  }, [trip, currency]);
 
   if (error && !state)
     return (
@@ -155,7 +158,8 @@ function App({ trip, phone }: { trip: string; phone: boolean }) {
     );
 
   const close = () => setOpen(null);
-  const knownRates = rates ?? { base: state.trip.currency, rates: null };
+  // Those of another currency say nothing about this one.
+  const knownRates = rates?.base === currency ? rates! : { base: state.trip.currency, rates: null };
   const title = <Header trip={state.trip.title} />;
 
   return (

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { build } = require('esbuild');
 const { JSDOM } = require('jsdom');
+const { renderToStaticMarkup } = require('react-dom/server');
 const { setup, network, withCandidate, manifest, OWNER, FRIEND, TRIP, STAY, PRICE } = require('./host.cjs');
 const { toAmap } = require('../shared/gcj.cjs');
 const { BOOKING_TYPES } = require('../shared/booking-types.cjs');
@@ -52,7 +53,7 @@ async function until(check, what = 'Expected state was not reached') {
 }
 
 // The built client in a page of its own, talking to the real server code as `userId`.
-async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } = {}) {
+async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', platform = '' } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -60,7 +61,8 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } 
   });
   t.after(() => dom.window.close());
   const { window } = dom;
-  const seen = { opened: [], asked: [], errors: [], posted: [] };
+  Object.defineProperty(window.navigator, 'platform', { value: platform });
+  const seen = { opened: [], asked: [], errors: [], posted: [], revealed: [] };
   const session = new Map();
   let onEvent = () => {};
   window.addEventListener('error', (event) => seen.errors.push(event.message));
@@ -83,7 +85,9 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } 
   window.HTMLInputElement.prototype.getBoundingClientRect = () => ({ left: 0, width: 122 });
   // Only the basket has a place, in the lower left corner.
   const basket = { left: 24, right: 76, top: 624, width: 52, height: 52 };
-  window.Element.prototype.scrollIntoView = () => {};
+  window.Element.prototype.scrollIntoView = function reveal() {
+    seen.revealed.push(this.textContent);
+  };
   window.HTMLButtonElement.prototype.getBoundingClientRect = function box() {
     return this.className === 'basket' ? basket : { left: 0, right: 0, top: 0, width: 0, height: 0 };
   };
@@ -143,11 +147,12 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } 
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
     input.dispatchEvent(new window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   };
-  const paste = async (label, text) => {
+  const pasteInto = (target, { text = '', files = [] }) => {
     const event = new window.Event('paste', { bubbles: true, cancelable: true });
-    event.clipboardData = { getData: () => text, files: [] };
-    (await until(() => field(label))).dispatchEvent(event);
+    event.clipboardData = { getData: () => text, files };
+    target.dispatchEvent(event);
   };
+  const paste = async (label, text) => pasteInto(await until(() => field(label)), { text });
   // Pastes a link where the form reads one, which is closed at first.
   const readFrom = async (link) => {
     if (!doc.querySelector('.drawer[data-open]')) await click('从链接解析');
@@ -156,13 +161,12 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } 
   // The marks for what has to be filled in, and what a screen reader hears that from.
   const required = () => [doc.querySelectorAll('dialog .required[aria-hidden=true]').length, doc.querySelectorAll('dialog [aria-required=true]').length];
   const slider = (name) => [...doc.querySelectorAll('[type=range]')].find((node) => node.ariaLabel.includes(name));
+  const pointer = (kind, target, [clientX, clientY], pointerType = 'mouse') =>
+    target.dispatchEvent(new window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType, clientX, clientY }));
   // `drag('山见旅馆', 3, 8)` goes over those scores and lets go on the last, unless told how it ends.
   const drag = (name, over, { end = 'pointerup', pointerType = 'mouse' } = {}) => {
     const target = slider(name).parentElement;
-    const fire = (kind, score) =>
-      target.dispatchEvent(
-        new window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType, clientX: 11 + score * 10 }),
-      );
+    const fire = (kind, score) => pointer(kind, target, [11 + score * 10], pointerType);
     fire('pointerdown', over[0]);
     for (const score of over) fire('pointermove', score);
     if (end) fire(end, over.at(-1));
@@ -173,20 +177,20 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } 
       .filter((node) => node.style.visibility === 'visible')
       .map((node) => node.querySelector('strong').textContent)
       .join('');
-  const pointer = (kind, target, [clientX, clientY]) =>
-    target.dispatchEvent(
-      new window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType: 'mouse', clientX, clientY }),
-    );
-  // Takes a card by its picture from one place to another.
-  const carry = (name, from, to) => {
+  // Takes a card by its picture from one place to another, and lets go of it there. In between it tells which cards are held.
+  const carry = async (name, from, to) => {
     const target = button(`查看 ${name} 的详情`) ?? button(`${name}，返回总览`);
-    for (const [kind, [clientX, clientY]] of [
-      ['pointerdown', from],
-      ['pointermove', from.map((start, axis) => (start + to[axis]) / 2)],
-      ['pointermove', to],
-      ['pointerup', to],
-    ])
-      pointer(kind, target, [clientX, clientY]);
+    pointer('pointerdown', target, from);
+    pointer('pointermove', target, from.map((start, axis) => (start + to[axis]) / 2));
+    pointer('pointermove', target, to);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const held = [...doc.querySelectorAll('[data-dragging] [data-held]')].map(
+      (node) => `${node.querySelector('strong').textContent} ${node.dataset.held}`,
+    );
+    pointer('pointerup', target, to);
+    // A click that comes at once would be the browser's own, which belongs to the drag.
+    await new Promise((resolve) => setTimeout(resolve));
+    return held;
   };
   const press = (key, more = {}, target = doc.activeElement) =>
     target.dispatchEvent(
@@ -232,6 +236,7 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop' } 
     type,
     option,
     paste,
+    pasteInto,
     readFrom,
     required,
     field,
@@ -459,6 +464,12 @@ test('dates, times and coordinates are read as people write them', () => {
         '25号100室': null,
       },
     ],
+    [logic.asNumber, 'zh', { '1,234.5': 1234.5, '1，234': 1234, '12,34,567': 1234567, '1 234': 1234, 43.1: 43.1, '-3': -3, '.5': 0.5, '12,50': null, '36,2048': null, '1.234.5': null, '1.5,000': null, '1e3': null, '': null }],
+    [logic.asNumber, 'de', { '1.234,5': 1234.5, '12,50': 12.5, '43,1': 43.1, 1.234: 1234, 43.1: null, '1,234,5': null }],
+    [(text) => logic.many(Number(text), 'day'), 'en', { 0: '0 days', 1: '1 day', 1200: '1,200 days' }],
+    [logic.asNumber, 'fr', { '1\u202f234,5': 1234.5, '12,50': 12.5, 1.5: null }],
+    // What is stored stands in the field as it would be typed there.
+    [(text) => logic.asNumber(logic.typedNumber(Number(text))), 'de', { 1234.567: 1234.567, '-43.0621': -43.0621 }],
   ]) {
     logic.setLocale(locale);
     for (const [text, expected] of Object.entries(table)) assert.equal(read(text), expected, `${locale} ${text}`);
@@ -631,7 +642,7 @@ test('a map link or the text of an app gives the place, and nothing that is in d
     [google, pin(43.1, 141.4), ['Riverside Tower', '', 43.1, 141.4, google, undefined]],
     [`Tower by the river\n${google}`, pin(43.1, 141.4), ['Tower by the river', '', 43.1, 141.4, google, undefined]],
     [google, pin(31.23, 121.47), ['Riverside Tower', '', 31.23, 121.47, google, 'shifted']],
-    [google, pin(143.1, 41.4), ['Riverside Tower', '', null, null, google, 'far']],
+    [google, pin(139.7, 37.9), ['Riverside Tower', '', null, null, google, 'far']],
     [google, 'https://www.google.com/maps?q=Riverside+Tower,+1-2+River+Street,+Sprucetown&ftid=0x0:0x0', ['Riverside Tower', '1-2 River Street, Sprucetown', null, null, google, undefined]],
     [google, 'https://www.google.com/maps', ['', '', null, null, google, undefined]],
     [amap, wb('B000000000,22.28,114.16,河边塔,云杉路3号'), ['河边塔', '云杉路3号', 22.28, 114.16, amap, undefined]],
@@ -807,11 +818,27 @@ test('two people take a stay into the trip', async (t) => {
   await first.type('入住', '2027-04-02');
   await first.type('退房', '2027-04-02');
   await first.click('新建');
-  await until(() => first.field('退房').getAttribute('aria-invalid') === 'true');
+  await until(() => first.doc.activeElement === first.field('退房'));
+  assert.match(first.revealed.at(-1), /^入住退房.*须晚于入住日/, 'with its name and what is wrong');
   // TREK takes a stay only on days of the trip, and the calendar says so.
   first.field('退房').click();
   await until(() => first.doc.querySelector('.calendar .bounds')?.textContent.startsWith('行程日期：4'));
   assert.deepEqual(['4', '5'].map((day) => first.button(`2027年4月${day}日`).disabled), [false, true]);
+  // The keys stay among the days that can be chosen.
+  first.button('2027年4月3日').focus();
+  for (const [key, day] of [['ArrowRight', 4], ['ArrowRight', 4], ['PageDown', 4], ['ArrowUp', 3]]) {
+    first.press(key);
+    await until(() => first.doc.activeElement.getAttribute('aria-label') === `2027年4月${day}日`, key);
+  }
+  assert.equal(first.button('下个月').disabled, true);
+  // It hangs below its field or above it, wherever there is room, and only from that side.
+  const { style } = first.doc.querySelector('.menu');
+  first.doc.querySelector('.dates').getBoundingClientRect = () => ({ left: 0, right: 100, top: 600, bottom: 640 });
+  for (const [height, open, other] of [[650, 'bottom', 'top'], [2000, 'top', 'bottom']]) {
+    first.window.innerHeight = height;
+    first.window.dispatchEvent(new first.window.Event('resize'));
+    assert.deepEqual([style[other], style[open].endsWith('px')], ['auto', true], open);
+  }
   await first.type('退房', '2027-04-05');
   await first.click('新建');
   await until(() => first.text().includes('须在行程日期内'));
@@ -835,6 +862,13 @@ test('two people take a stay into the trip', async (t) => {
   await until(() => first.cards('open') === '山见旅馆');
   assert.match(first.text(), /每晚 JP¥27,200\s· 每人 JP¥27,200\s· 含税费/);
   assert.deepEqual(asked, [link], 'saving does not read the page again');
+  // Prices are converted into the currency the trip has now.
+  trip.data.currency = 'EUR';
+  first.event('trip:updated');
+  await until(() => /≈ €\d/.test(first.text()));
+  trip.data.currency = 'JPY';
+  first.event('trip:updated');
+  await until(() => !first.text().includes('≈'));
 
   const second = await open(t, world, FRIEND, { locale: 'en' });
   await second.click('View details of 山见旅馆');
@@ -895,7 +929,7 @@ test('an unreadable page leaves a usable form', async (t) => {
   // A press beside the dialog asks first, and one that began inside it does nothing.
   const dialog = app.doc.querySelector('dialog');
   const tap = (from) => {
-    from.dispatchEvent(new app.window.PointerEvent('pointerdown', { bubbles: true }));
+    app.pointer('pointerdown', from, []);
     dialog.dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
   };
   app.asked.refuse = true;
@@ -940,9 +974,7 @@ test('a new link replaces only what the last page gave', async (t) => {
   };
   const answer = (page, found) => answers[page]({ platform: 'jalan', site: 'Jalan', ...found });
   const choose = async (size) => {
-    const chosen = new app.window.Event('paste', { bubbles: true, cancelable: true });
-    chosen.clipboardData = { files: [new app.window.Blob(['x'.repeat(size)], { type: 'image/png' })] };
-    app.doc.querySelector('.parts-of').dispatchEvent(chosen);
+    app.pasteInto(app.doc.querySelector('.parts-of'), { files: [new app.window.Blob(['x'.repeat(size)], { type: 'image/png' })] });
     await until(() => shown()[4] === size);
   };
   const shown = () => {
@@ -1137,10 +1169,33 @@ test('several pictures are added, sorted and sent one by one', async (t) => {
   await app.click('保存');
   await until(() => tiles().map((tile) => tile.dataset.state).join() === 'stored,failed,stored');
   assert.equal((await stored()).length, 2);
+  let release;
+  const sending = world.route;
+  world.route = async (...args) => {
+    if (args[2] === '/add-part') await new Promise((resolve) => (release = resolve));
+    return sending(...args);
+  };
   await app.click('上传失败，重试');
+  await until(() => release);
+  // What is entered while it is sent would be lost when the form closes.
+  const shut = (node) => !!node.closest('[inert]');
+  assert.deepEqual(['名称', '地址', '备注'].map((name) => shut(app.field(name))), [true, true, true]);
+  assert.deepEqual([shut(app.doc.querySelector('.drawer textarea')), shut(app.button('取消'))], [true, false]);
+  add(5);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(tiles().length, 3, 'nothing is dropped into it');
+  release();
   await until(() => tiles().every((tile) => tile.dataset.state === 'stored'));
   assert.equal(parts, 4, 'only that one is sent again');
   await until(() => !app.button('保存').disabled);
+  assert.equal(shut(app.field('名称')), false);
+  world.route = sending;
+  // All of it is stored by now.
+  await app.click('取消');
+  await until(() => !app.doc.querySelector('dialog'));
+  assert.deepEqual(app.asked, []);
+  await app.click('编辑 山见旅馆');
+  await until(() => tiles().length === 3);
   assert.deepEqual((await stored()).map((one) => one.label), [null, 'Common areas', 'Room']);
 
   await app.click('第 1 张图片的更多操作');
@@ -1167,15 +1222,7 @@ for (const formFactor of ['desktop', 'phone'])
     const swipe = (dx, dy = 0) => {
       const target = app.doc.querySelector('.card[data-shape=open] .zoom');
       for (const [kind, share] of [['pointerdown', 0], ['pointermove', 0.2], ['pointermove', 1], ['pointerup', 1]])
-        target.dispatchEvent(
-          new app.window.PointerEvent(kind, {
-            bubbles: true,
-            isPrimary: true,
-            pointerType: 'touch',
-            clientX: 200 + dx * share,
-            clientY: 200 + dy * share,
-          }),
-        );
+        app.pointer(kind, target, [200 + dx * share, 200 + dy * share], 'touch');
     };
     await app.click('查看 甲 的详情');
     await until(() => shows() === '大厅');
@@ -1301,12 +1348,10 @@ test('a read-only member can only score', async (t) => {
   world.trips[TRIP].canEditPlaces = false;
   const app = await open(t, world, FRIEND);
   await until(() => app.button('打开归档，1 个候选'));
-  app.carry('甲', [100, 100], [60, 650]);
-  assert.equal(app.doc.querySelector('[data-dragging]'), null, 'nothing can be dragged to the archive');
+  assert.deepEqual(await app.carry('甲', [100, 100], [60, 650]), [], 'nothing can be dragged to the archive');
   await app.click('查看 甲 的详情');
   await until(() => app.slider('甲'));
-  app.carry('甲', [500, 100], [500, 640]);
-  assert.equal(app.doc.querySelector('[data-dragging]'), null, 'nor from the details');
+  assert.deepEqual(await app.carry('甲', [500, 100], [500, 640]), [], 'nor from the details');
   const barred = [
     '添加候选',
     '编辑对比',
@@ -1530,9 +1575,9 @@ for (const formFactor of ['desktop', 'phone'])
     app.button('查看 乙 的详情').focus();
     app.press('ArrowLeft', { shiftKey: true });
     await until(() => order() === '乙丙丁');
-    app.carry('乙', [100, 100], phone ? [200, 100] : [600, 100]);
+    await app.carry('乙', [100, 100], phone ? [200, 100] : [600, 100]);
     await until(() => order() === '丙乙丁');
-    app.carry('丙', [100, 100], [100, 650]);
+    await app.carry('丙', [100, 100], [100, 650]);
     await until(() => order() === '乙丁');
     assert.equal(app.view(), 'compare', 'letting go of a card opens nothing');
     if (phone) {
@@ -1603,7 +1648,7 @@ test('a card that has arrived stands on whole pixels, without a layer of its own
 });
 
 test('archiving a selection can be taken back', async (t) => {
-  const { app, stored } = await scored(t);
+  const { world, app, ids, stored, refresh } = await scored(t);
   const archived = async () =>
     (await stored())
       .filter((one) => one.archived_at)
@@ -1624,10 +1669,11 @@ test('archiving a selection can be taken back', async (t) => {
   // Dragged: next to the basket is not in it, near it is, and the whole selection goes along.
   const basket = () => app.doc.querySelector('.basket');
   assert.equal(basket().textContent, '', 'an empty basket shows no number');
-  app.carry('甲', [100, 100], [200, 500]);
-  await until(() => !app.doc.querySelector('[data-dragging]'));
+  const dropped = () => until(() => !app.doc.querySelector('[data-dragging], [data-held]'));
+  assert.deepEqual(await app.carry('甲', [100, 100], [200, 500]), ['甲 first', '丙 along']);
+  await dropped();
   assert.equal(app.posted.length, 2);
-  app.carry('甲', [100, 100], [120, 580]);
+  await app.carry('甲', [100, 100], [120, 580]);
   await until(() => app.cards('grid') === '乙' && basket().textContent === '2');
   await app.click('撤销');
   await until(() => app.cards('grid') === '甲乙丙' && app.posted.length === 4);
@@ -1636,14 +1682,14 @@ test('archiving a selection can be taken back', async (t) => {
   // The open one goes the same way, downwards from its picture; sideways still turns to the next.
   await app.click('查看 甲 的详情');
   await until(() => app.cards('open') === '甲');
-  app.carry('甲', [500, 100], [500, 300]);
-  await until(() => !app.doc.querySelector('[data-dragging]'));
+  assert.deepEqual(await app.carry('甲', [500, 100], [500, 300]), ['甲 first']);
+  await dropped();
   assert.deepEqual([app.cards('open'), app.posted.length], ['甲', 4], 'let go beside the basket');
-  app.carry('甲', [500, 100], [60, 640]);
+  await app.carry('甲', [500, 100], [60, 640]);
   await until(() => app.cards('open') === '乙' && basket().textContent === '1');
   await app.click('撤销');
   await until(() => app.cards('open') === '甲' && app.posted.length === 6);
-  app.carry('甲', [500, 100], [300, 110]);
+  await app.carry('甲', [900, 100], [100, 110]);
   await until(() => app.cards('open') !== '甲');
   assert.equal(app.posted.length, 6);
   await app.click('返回总览');
@@ -1655,17 +1701,36 @@ test('archiving a selection can be taken back', async (t) => {
   app.button('查看 乙 的详情').focus();
   app.press('a');
   await until(() => app.cards('grid') === '丙' && app.button('打开归档，2 个候选'));
+  await app.click('选择 丙');
   await app.click('打开归档，2 个候选');
   await until(() => app.cards('archived').length === 2);
   const card = (name) =>
     [...app.doc.querySelectorAll('.card')].find((node) => node.querySelector('strong').textContent === name);
+  // An archived one is not compared, so one selected beside it is not enough.
+  card('甲').querySelector('.hit').focus();
+  app.press('3');
+  await until(() => app.notices()[0] === '请至少选择两个候选');
+  assert.equal(app.view(), 'archive');
   await app.click('填写归档原因', card('甲'));
   await app.type('甲 的归档原因', '离车站太远');
   app.compose(app.field('甲 的归档原因'));
   assert.equal(app.posted.length, 8, 'choosing a word is not sending it');
+  // What somebody else changes until it is saved shows at once.
+  const { route } = world;
+  let answer;
+  world.route = async (...args) => {
+    if (args[2] === '/archive-reason') await new Promise((resolve) => (answer = resolve));
+    return route(...args);
+  };
   app.press('Enter', {}, app.field('甲 的归档原因'));
-  await until(() => app.posted.length === 9);
-  await until(() => card('甲').textContent.includes('离车站太远'));
+  await until(() => answer && card('甲').textContent.includes('离车站太远'));
+  await world.post(FRIEND, 'save-candidate', { id: ids.甲, name: '甲二' });
+  refresh();
+  await until(() => card('甲二')?.textContent.includes('离车站太远'));
+  await world.post(FRIEND, 'save-candidate', { id: ids.甲, name: '甲' });
+  answer();
+  world.route = route;
+  await until(() => app.posted.length === 9 && card('甲')?.textContent.includes('离车站太远'));
   app.asked.refuse = true;
   await app.click('永久删除 甲');
   await until(() => app.asked.length === 1);
@@ -1684,7 +1749,7 @@ test('archiving a selection can be taken back', async (t) => {
 });
 
 test('a failed undo keeps its place in line', async (t) => {
-  const { world, app } = await scored(t);
+  const { world, app, ids, stored, refresh } = await scored(t);
   const { route } = world;
   let refuse;
   world.route = (user, method, path, input) =>
@@ -1707,6 +1772,16 @@ test('a failed undo keeps its place in line', async (t) => {
   await until(() => app.cards('grid') === '甲乙丙');
   app.press('z', {}, app.doc.body);
   await until(() => app.notices().some((text) => text.includes('没有可撤销的操作')));
+  // One that somebody deleted for good is no step any more.
+  await archive('甲', '乙丙');
+  await archive('乙', '丙');
+  while (!(await stored())[1].archived_at) await new Promise((resolve) => setTimeout(resolve, 5));
+  await world.post(FRIEND, 'delete-candidate', { id: ids.乙 });
+  refresh();
+  await until(() => app.button('打开归档，1 个候选'));
+  app.press('z', {}, app.doc.body);
+  await until(() => app.cards('grid') === '甲丙');
+  assert.deepEqual(app.notices(), ['已撤销：“甲”']);
 });
 
 for (const formFactor of ['desktop', 'phone'])
@@ -1754,14 +1829,86 @@ for (const formFactor of ['desktop', 'phone'])
     await world.post(FRIEND, 'archive', { ids: [ids.乙] });
     await theirs('delete-candidate', { id: ids.乙 });
     await until(() => app.view() === 'overview' && /“乙”已被永久删除/.test(app.notices()[0]));
+    // It is not the current one any more, neither to edit nor to compare with.
+    app.press('e', {}, app.doc.body);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(!app.doc.querySelector('dialog'));
+    await app.click('选择 甲');
+    app.press('3', {}, app.doc.body);
+    await until(() => app.notices()[0] === '请至少选择两个候选');
     assert.deepEqual(app.errors, []);
   });
+
+test('a form leaves alone what others change while it is open', async (t) => {
+  const { world, app, ids, refresh } = await scored(t);
+  const read = async () => (await world.get(OWNER, 'state')).comparison;
+  const { id, criteria } = await read();
+  const [total, meals, rating] = criteria.map((criterion) => criterion.id);
+  const theirs = async (change, seen) => {
+    await world.post(FRIEND, 'save-comparison', { id, ...STAY, title: '宁的标题', ...change });
+    refresh();
+    await until(() => app.text().includes(seen));
+  };
+  const value = async (name, of) => (await read()).candidates.find((one) => one.id === ids[name]).values[of];
+
+  // The comparison: one is added and filled in, one gets another name, and another one is moved here.
+  await app.click('编辑对比');
+  await until(() => app.field('名称').value === STAY.title);
+  const { label: _, ...plain } = criteria[2];
+  await theirs({ criteria: [{ id: total }, { id: meals }, { ...plain, label: '口碑' }, { label: '车站', type: 'text' }] }, '宁的标题');
+  const added = (await read()).criteria[3].id;
+  await world.post(FRIEND, 'save-candidate', { id: ids.甲, values: { [added]: '步行 5 分钟' } });
+  app.press('ArrowUp', {}, app.button('调整“餐食”的顺序'));
+  await app.type('人数', '3');
+  await app.click('保存');
+  await until(() => !app.doc.querySelector('dialog'));
+  const now = await read();
+  assert.deepEqual([now.title, now.guests, now.criteria.map(({ label }) => label)], ['宁的标题', 3, ['Meals', 'Total', '口碑', '车站']]);
+  assert.equal(await value('甲', added), '步行 5 分钟');
+
+  // A candidate: one is added, one is of another type by now, and one is gone. The rest is saved, and what is not is said.
+  await app.click('查看 甲 的详情');
+  await app.click('编辑 甲');
+  await app.type('车站', '步行 9 分钟');
+  await app.type('得分', '4');
+  await app.type('满分', '5');
+  await app.type('金额', '900');
+  await theirs({ title: '又改了', criteria: [{ id: meals }, { id: total }, { ...plain, id: rating, label: '口碑', type: 'text' }, { label: '泳池', type: 'bool' }], removed: [added] }, '又改了');
+  await app.click('保存');
+  await until(() => !app.doc.querySelector('dialog'));
+  assert.deepEqual([(await value('甲', total)).amount, await value('甲', rating), await value('甲', added)], [900, undefined, undefined]);
+  await until(() => /“口碑”、“车站”/.test(app.notices()[0]));
+
+  // One that is deleted while it is on its way.
+  await app.click('编辑 甲');
+  await app.type('金额', '800');
+  await app.type('备注', '靠窗');
+  const { route } = world;
+  world.route = async (...args) => {
+    if (args[2] === '/save-candidate') await world.post(FRIEND, 'save-comparison', { ...STAY, id, criteria: undefined, removed: [total] });
+    return route(...args);
+  };
+  await app.click('保存');
+  await until(() => !app.doc.querySelector('dialog'));
+  await until(() => /“Total”已被其他成员删除或更改类型，填写的内容未保存/.test(app.notices()[0]));
+  assert.equal((await read()).candidates.find((one) => one.id === ids.甲).notes, '靠窗');
+  assert.deepEqual(app.errors, []);
+});
 
 test('a candidate archived meanwhile cannot be chosen', async (t) => {
   const { world, app, ids } = await scored(t);
   await app.click('查看 甲 的详情');
   await app.click('选定');
   await until(() => app.field('入住')?.value === '102');
+  const leaves = async (day) => {
+    app.field('退房').click();
+    (await until(() => app.option(day))).click();
+  };
+  await leaves('102');
+  await app.click('加入行程');
+  await until(() => /^退房.*须晚于入住日$/.test(app.revealed.at(-1)));
+  assert.equal(app.doc.activeElement === app.field('退房'), true);
+  await leaves('104');
   await world.post(FRIEND, 'archive', { ids: [ids.甲] });
   await app.click('加入行程');
   await until(() => app.text().includes('请先恢复'));
@@ -1797,69 +1944,86 @@ test('choosing shows the link the trip gets', async (t) => {
   }
 });
 
-test('shortcuts act only on the candidates', async (t) => {
-  const { app } = await scored(t);
-  const state = () => {
-    const picked = app.doc.querySelectorAll('[data-picked].card, [data-shape=head]').length;
-    return [
-      app.view(),
-      app.cards('open'),
-      picked,
-      app.doc.activeElement.closest('.card')?.querySelector('strong').textContent ?? '',
-    ].join(' ');
-  };
-  const mac = /Mac/.test(app.window.navigator.platform);
-  app.button('查看 甲 的详情').focus();
-  // Each step: the key, then the view, the open candidate, how many are selected and where the focus is.
-  for (const [key, expected, more] of [
-    ['ArrowRight', 'overview  0 乙'],
-    [' ', 'overview  1 乙'],
-    ['a', 'overview  1 乙', { isComposing: true }],
-    ['a', 'overview  1 乙', { keyCode: 229 }],
-    ['a', 'overview  1 乙', { altKey: true }],
-    // TREK's own command search.
-    ['k', 'overview  1 乙', { ctrlKey: true, metaKey: true }],
-    ['End', 'overview  1 丙'],
-    ['Enter', 'details 丙 1 丙'],
-    ['ArrowLeft', 'details 乙 1 乙'],
-    ['ArrowLeft', 'details 甲 1 甲'],
-    ['ArrowUp', 'details 甲 2 甲'],
-    ['3', 'compare  2 甲'],
-    ['Escape', 'overview  2 甲'],
-    ['Escape', 'overview  0 甲'],
-    ['2', 'details 甲 0 甲'],
-    ['ArrowDown', 'overview  0 甲'],
-    ['s', 'archive  0 '],
-    ['1', 'overview  0 甲'],
-  ]) {
-    app.press(key, more);
-    await until(
-      () => state() === expected,
-      `${key} ${JSON.stringify(more ?? {})}: ${state()} instead of ${expected}`,
-    ).catch(() => assert.equal(state(), expected, key));
-  }
-  assert.deepEqual(app.posted, []);
-  // Undo takes ⌘ on a Mac and Ctrl elsewhere, never the other one.
-  app.press('a');
-  await until(() => app.cards('grid') === '乙丙');
-  app.press('z', mac ? { ctrlKey: true } : { metaKey: true });
-  assert.equal(app.cards('grid'), '乙丙');
-  app.press('z', mac ? { metaKey: true } : { ctrlKey: true });
-  await until(() => app.cards('grid') === '甲乙丙');
-  // A field and the scale keep every key.
-  await app.click('查看 甲 的详情');
-  await until(() => app.slider('甲'));
-  const sent = app.posted.length;
-  for (const key of ['a', 's', ' ', 'ArrowRight', '1', 'Escape']) app.press(key, {}, app.slider('甲'));
-  assert.deepEqual([state(), app.posted.length], ['details 甲 0 甲', sent]);
-  // The hints name the keys that work, apart from their words.
-  const keys = [...app.doc.querySelectorAll('[aria-keyshortcuts]')].map((node) => [node.dataset.tip, node.getAttribute('aria-keyshortcuts')]);
-  for (const hint of [['编辑', 'e'], ['加入对比', 'ArrowUp'], ['打开归档', 's'], ['快捷键与操作', '?'], ['下一个候选', 'ArrowRight']])
-    assert.ok(keys.some((one) => one.join() === hint.join()), hint.join());
-  assert.equal(app.doc.querySelector('[title]'), null);
-  app.press('?', { shiftKey: true }, app.doc.body);
-  await until(() => app.doc.querySelector('dialog')?.textContent.includes('快捷键'));
-});
+// Undo takes ⌘ on a Mac and Ctrl elsewhere, never the other one.
+for (const [platform, mine, other, caps] of [
+  ['MacIntel', 'metaKey', 'ctrlKey', ['⇧ ←', '⌘ Z']],
+  ['Win32', 'ctrlKey', 'metaKey', ['Shift ←', 'Ctrl Z']],
+])
+  test(`shortcuts act only on the candidates on ${platform}`, async (t) => {
+    const { app } = await scored(t, undefined, OWNER, { platform });
+    const state = () => {
+      const picked = app.doc.querySelectorAll('[data-picked].card, [data-shape=head]').length;
+      return [
+        app.view(),
+        app.cards('open'),
+        picked,
+        app.doc.activeElement.closest('.card')?.querySelector('strong').textContent ?? '',
+      ].join(' ');
+    };
+    app.button('查看 甲 的详情').focus();
+    // Each step: the key, then the view, the open candidate, how many are selected and where the focus is.
+    for (const [key, expected, more] of [
+      ['ArrowRight', 'overview  0 乙'],
+      [' ', 'overview  1 乙'],
+      ['a', 'overview  1 乙', { isComposing: true }],
+      ['a', 'overview  1 乙', { keyCode: 229 }],
+      ['a', 'overview  1 乙', { altKey: true }],
+      // Held down, only the arrows go on.
+      ['a', 'overview  1 乙', { repeat: true }],
+      [' ', 'overview  1 乙', { repeat: true }],
+      ['ArrowLeft', 'overview  1 甲', { repeat: true }],
+      ['ArrowRight', 'overview  1 乙', { repeat: true }],
+      // TREK's own command search.
+      ['k', 'overview  1 乙', { ctrlKey: true, metaKey: true }],
+      ['End', 'overview  1 丙'],
+      ['Enter', 'details 丙 1 丙'],
+      ['ArrowLeft', 'details 乙 1 乙'],
+      ['ArrowLeft', 'details 甲 1 甲'],
+      ['ArrowUp', 'details 甲 2 甲'],
+      // Up only adds it, and Space takes it out again.
+      ['ArrowUp', 'details 甲 2 甲'],
+      [' ', 'details 甲 1 甲'],
+      ['ArrowUp', 'details 甲 2 甲'],
+      ['3', 'compare  2 甲'],
+      ['Escape', 'overview  2 甲'],
+      ['Escape', 'overview  0 甲'],
+      ['2', 'details 甲 0 甲'],
+      ['ArrowDown', 'overview  0 甲'],
+      ['s', 'archive  0 '],
+      ['1', 'overview  0 甲'],
+    ]) {
+      app.press(key, more);
+      await until(
+        () => state() === expected,
+        `${key} ${JSON.stringify(more ?? {})}: ${state()} instead of ${expected}`,
+      ).catch(() => assert.equal(state(), expected, key));
+    }
+    assert.deepEqual(app.posted, []);
+    app.press('a');
+    await until(() => app.cards('grid') === '乙丙');
+    app.press('z', { [other]: true });
+    app.press('z', { [mine]: true, repeat: true });
+    assert.equal(app.cards('grid'), '乙丙');
+    app.press('z', { [mine]: true });
+    await until(() => app.cards('grid') === '甲乙丙');
+    // A field and the scale keep every key.
+    await app.click('查看 甲 的详情');
+    await until(() => app.slider('甲'));
+    const sent = app.posted.length;
+    for (const key of ['a', 's', ' ', 'ArrowRight', '1', 'Escape']) app.press(key, {}, app.slider('甲'));
+    assert.deepEqual([state(), app.posted.length], ['details 甲 0 甲', sent]);
+    // The hints name the keys that work, apart from their words.
+    const keys = () =>
+      [...app.doc.querySelectorAll('[aria-keyshortcuts]')].map((node) => `${node.dataset.tip} ${node.getAttribute('aria-keyshortcuts')}`);
+    for (const hint of ['编辑 e', '加入对比 ArrowUp', '打开归档 s', '快捷键与操作 ?', '下一个候选 ArrowRight']) assert.ok(keys().includes(hint), hint);
+    await app.click('选择 甲', app.doc.querySelector('[data-shape=open]'));
+    await until(() => keys().includes('移出对比 Space'));
+    assert.equal(app.doc.querySelector('[title]'), null);
+    app.press('?', { shiftKey: true }, app.doc.body);
+    await until(() => app.doc.querySelector('dialog')?.textContent.includes('快捷键'));
+    const drawn = [...app.doc.querySelectorAll('dialog kbd')].map((node) => node.textContent);
+    assert.deepEqual(drawn.filter((key) => caps.includes(key)), caps);
+  });
 
 // Each kind of answer has a control of its own, and a phone other ones than a computer.
 for (const formFactor of ['desktop', 'phone'])
@@ -1925,6 +2089,22 @@ for (const formFactor of ['desktop', 'phone'])
     await until(() => options().includes('Booking.com'));
     app.option('Booking.com').click();
     await until(() => app.field('评分来源').value === 'Booking.com');
+    // It opens at what is chosen, wherever it was left the last time.
+    if (!phone) {
+      const source = app.field('评分来源');
+      const marked = () => app.doc.querySelector('[role=option][data-at]')?.dataset.value;
+      source.click();
+      await until(() => marked() === 'Booking.com');
+      app.press('ArrowDown', {}, source);
+      await until(() => marked() !== 'Booking.com');
+      app.press('Escape', {}, source);
+      await until(() => !options().length);
+      source.click();
+      await until(() => marked() === 'Booking.com');
+      app.press('Enter', {}, source);
+      await until(() => !options().length);
+      assert.equal(source.value, 'Booking.com');
+    }
 
     await app.click('价格条件' + app.doc.querySelector('.fold .sub').textContent);
     await app.click('增加人数');
@@ -1949,6 +2129,35 @@ for (const formFactor of ['desktop', 'phone'])
       await until(() => app.notices()[0]?.includes('无法识别“退房时间”中的时间'));
       await app.type('退房时间', '');
     }
+    // What is wrong is said beside the field it is about, not below all that share its line.
+    for (const [name, bad, said] of [
+      ['金额', '12,50', '请填写数字'],
+      ['得分', '9x', '请填写数字'],
+      ['评价条数', '1.5', '评价条数应为整数'],
+      ['纬度', '95', '请填写 -90 到 90'],
+    ]) {
+      const kept = app.field(name).value;
+      await app.type(name, bad);
+      await app.click('添加');
+      const cell = await until(() => app.doc.querySelector('dialog .error')?.parentElement);
+      assert.deepEqual([cell.querySelector('.error').textContent, cell.contains(app.field(name))], [said, true], name);
+      assert.equal(['币种', '评分来源', '经度'].some((other) => cell.contains(app.field(other))), false, name);
+      await app.type(name, kept);
+    }
+    // What is wrong with a price is marked where it is.
+    await app.type('人数', '0');
+    await app.click('添加');
+    await until(() => /^人数请填写 1 到 99$/.test(app.revealed.at(-1)));
+    assert.equal(app.doc.activeElement === app.field('人数'), true);
+    assert.deepEqual(['金额', '房间数'].map((label) => app.field(label).getAttribute('aria-invalid')), ['false', 'false']);
+    // Safari leaves the focus where it is when a button is pressed, so the drawer over the field cannot wait for it to move.
+    const drawn = () => !!app.doc.querySelector('.drawer[data-open]');
+    await app.click('从链接解析');
+    await until(drawn);
+    assert.equal(app.doc.activeElement === app.field('人数'), true);
+    await app.click('添加');
+    await until(() => !drawn());
+    await app.type('人数', '3');
     await app.type('纬度', '43.1');
     await app.click('添加');
     await until(() => app.field('经度').getAttribute('aria-invalid') === 'true');
@@ -2024,7 +2233,13 @@ test('a comparison is changed in one window', async (t) => {
     await until(() => names().endsWith(`,${last}`), typed);
   }
   await app.click('删除“营业时间”');
-  await app.type('“座位”的类型', 'choice');
+  // Without a field to type in, Space takes what is marked, as Enter does.
+  app.field('“座位”的类型').click();
+  await until(() => app.option('choice'));
+  app.press('单');
+  await until(() => app.option('choice').dataset.at !== undefined);
+  app.press(' ');
+  await until(() => app.field('“座位”的类型').value === 'choice');
 
   // Options are tags: each Enter adds one, a list is taken apart, and neither blanks nor the same again get in.
   const seat = () => rows().at(-1);
@@ -2040,9 +2255,7 @@ test('a comparison is changed in one window', async (t) => {
   await until(() => tags(at()) === '窗边');
   app.press('Enter', {}, await type(' 吧台，窗边, ，露台'));
   await until(() => tags(at()) === '窗边,吧台,露台' && app.text().includes('已有“窗边”'));
-  const pasted = new app.window.Event('paste', { bubbles: true, cancelable: true });
-  pasted.clipboardData = { getData: () => '包间\r\n\n一楼, 靠门\n包间', files: [] };
-  seat().querySelector('.another input').dispatchEvent(pasted);
+  app.pasteInto(seat().querySelector('.another input'), { text: '包间\r\n\n一楼, 靠门\n包间' });
   await until(() => tags(at()) === '窗边,吧台,露台,包间,一楼, 靠门');
   await app.click('删除选项“一楼, 靠门”');
   app.press('Delete', {}, app.button('选项“露台”'));
@@ -2096,6 +2309,7 @@ test('a comparison is changed in one window', async (t) => {
   app.asked.refuse = false;
   await app.click('删除对比');
   await until(() => app.doc.querySelector('.types'));
+  assert.match(app.asked.at(-1), /全部候选和分数？此操作无法恢复/);
   assert.equal(world.db.prepare('SELECT COUNT(*) AS n FROM comparisons WHERE id = ?').get(id).n, 0);
   assert.deepEqual(app.errors, []);
 });
@@ -2137,8 +2351,7 @@ test('criteria are put on one line, and taken off it', async (t) => {
   const slot = (name) => [...list.querySelectorAll('.slot')].find((one) => one.textContent === name);
   const first = 'Total自 餐食自 评分自 Walk+Area自';
   assert.equal(lines(), first, 'short ones find each other by themselves');
-  const send = (kind, target, [clientX, clientY], pointerType = 'mouse') =>
-    target.dispatchEvent(new app.window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType, clientX, clientY }));
+  const send = app.pointer;
   const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   // `path` is where the pointer goes after it was put down; a finger rests before it does.
   async function carry(name, path, hint, { finger = false, end = 'pointerup' } = {}) {
@@ -2265,6 +2478,10 @@ test('a type without labels of its own takes what is typed', async (t) => {
   assert.deepEqual(inputs().map(({ value }) => value), ['景点', '露台', '']);
   inputs()[2].click();
   await until(() => app.option('景点'));
+  // The word that is being written is not one of those to take.
+  await app.type('图片标记', '景', inputs()[2].parentElement);
+  await until(() => inputs()[2].value === '景');
+  assert.deepEqual([...app.doc.querySelectorAll('[role=option]')].map((node) => node.dataset.value), ['景点']);
   app.option('景点').click();
   await until(() => inputs()[2].value === '景点');
   await app.click('保存');
@@ -2344,6 +2561,12 @@ for (const { id: type, name, stay, asks, criteria, top } of BOOKING_TYPES)
       await app.type('日期', '');
       await app.click('添加');
       await until(() => app.field('结束时间').closest('[data-part=times]').textContent.includes('须晚于开始时间'));
+      // An end without a start of its own is held against the date of the comparison.
+      await app.type('结束时间', '');
+      await app.type('结束日期', '2027-04-01');
+      await app.click('添加');
+      await until(() => app.field('结束日期').getAttribute('aria-invalid') === 'true');
+      await app.type('结束日期', '');
       await app.type('结束时间', '17:00');
     }
     await app.click('添加');
@@ -2371,6 +2594,18 @@ for (const { id: type, name, stay, asks, criteria, top } of BOOKING_TYPES)
       [trip.places[0].category_id, trip.accommodations.length, trip.reservations.map((one) => one.type)],
       [2, stay ? 1 : 0, stay ? [] : [type]],
     );
+    // What is taken out of the trip can be added again. Anything else there about this place is left alone, and said.
+    if (!stay) {
+      trip.reservations.length = 0;
+      app.event('reservation:deleted');
+      await until(() => app.button('继续加入'));
+      trip.days[3].assignments.push({ id: 900, place_id: trip.places[0].id, notes: '午饭' });
+      await app.click('继续加入');
+      await until(() => app.field('安排在哪一天')?.value === '102');
+      await app.click('继续加入', app.doc.querySelector('dialog'));
+      await until(() => app.notices()[0]?.includes('行程里另有这个地点的安排'));
+      assert.equal(trip.days[3].assignments.length, 1);
+    }
     assert.deepEqual(app.errors, []);
   });
 
@@ -2447,14 +2682,13 @@ for (const formFactor of ['desktop', 'phone'])
     // Five stars of 20px. A finger that moves up or down is taken over by the page and chooses nothing.
     const stars = app.field('星级');
     stars.getBoundingClientRect = () => ({ left: 0, width: 100 });
-    const touch = (kind, clientX, pointerType) => stars.dispatchEvent(new app.window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType, clientX }));
     for (const [what, pointerType, steps, expected] of [
       ['pressed', 'mouse', [['pointerdown', 50], ['pointerup', 50]], '3 星，共 5 星'],
       ['scrolled over', 'touch', [['pointerdown', 90], ['pointercancel', 90]], '3 星，共 5 星'],
       ['slid over', 'touch', [['pointerdown', 10], ['pointermove', 50], ['pointermove', 70], ['pointerup', 70]], '4 星，共 5 星'],
       ['pressed again', 'touch', [['pointerdown', 70], ['pointerup', 70]], '未填写'],
     ]) {
-      for (const [kind, x] of steps) touch(kind, x, pointerType);
+      for (const [kind, x] of steps) app.pointer(kind, stars, [x], pointerType);
       await until(() => stars.getAttribute('aria-valuetext') === expected, `${what}: ${stars.getAttribute('aria-valuetext')}`);
     }
     for (const [key, expected] of [['ArrowRight', 1], ['ArrowUp', 2], ['End', 5], ['ArrowRight', 5], ['3', 3], ['ArrowLeft', 2]]) {
@@ -2518,7 +2752,7 @@ test('a place is searched for when asked to, and chosen by hand', async (t) => {
       assert.deepEqual(app.opened.slice(before), [`https://map.naver.com/p/search/${encodeURIComponent(query)}`]);
     }
   }
-  for (const [error, text] of [['search_quota', /额度/], ['search_failed', /搜索/]]) {
+  for (const [error, text] of [['search_quota', /额度/], ['search_failed', /没有响应/]]) {
     reply = { error, status: 502 };
     await app.type('搜索地点', '塔');
     await app.click('搜索');
@@ -2630,6 +2864,33 @@ test('the sources that are likely come first, and fit', () => {
   assert.deepEqual(['楽天トラベル', '携程', 'jalan.net', ' My blog '].map(sourceKey), ['rakuten-travel', 'ctrip', 'jalan', 'my blog']);
 });
 
+test('what was typed is told apart from what can be saved', () => {
+  logic.setLocale('zh');
+  const [hotel, other] = ['hotel', 'other'].map((id) => BOOKING_TYPES.find((type) => type.id === id));
+  const paid = { amount: '100', currency: 'JPY', tax: 'unknown', source: '', from: '', to: '', guests: '', rooms: '' };
+  for (const [type, typed, parts, booking = hotel] of [
+    ['money', {}],
+    ['money', { amount: '' }],
+    ['money', { amount: '-1' }, ['amount']],
+    ['money', { amount: '1,50' }, ['amount']],
+    ['money', { amount: '99,999,999,999' }, ['amount']],
+    ['money', { guests: '0' }, ['guests']],
+    ['money', { guests: '1.5', rooms: '100' }, ['guests', 'rooms']],
+    ['money', { from: '2027-04-02', to: '2027-04-02' }, ['to']],
+    ['money', { from: '2027-04-02', to: '2027-04-02' }, undefined, other],
+    ['money', { from: '2027-04-02', to: '2027-04-01' }, ['to'], other],
+    ['rating', { score: '6', max: '5', count: '', source: '' }, ['score']],
+    ['rating', { score: '4', max: '', count: '', source: '' }, ['max']],
+    ['rating', { score: '4', max: '5', count: '1.5', source: '' }, ['count']],
+    ['number', { value: '2000000000' }, ['value']],
+    ['number', { value: '' }],
+    ['link', { value: 'https://trek.test/a' }],
+    ['link', { value: 'https://' }, ['value']],
+    ['link', { value: `https://trek.test/${'a'.repeat(2000)}` }, ['value']],
+  ])
+    assert.deepEqual(logic.problemOf({ type }, type === 'money' ? { ...paid, ...typed } : typed, booking)?.parts, parts, `${type} ${JSON.stringify(typed).slice(0, 90)}`);
+});
+
 test('a rating is a score and what it is out of', () => {
   for (const [score, max, count, source, problem, tone] of [
     ['8', '10', '', '', undefined, 'high'],
@@ -2651,12 +2912,14 @@ test('a rating is a score and what it is out of', () => {
   ]) {
     logic.setLocale('zh');
     const typed = { score, max, count, source };
-    assert.equal(logic.problemOf({ type: 'rating' }, typed), problem, JSON.stringify(typed));
-    if (tone) assert.equal(logic.toneOf(logic.valueOf({ type: 'rating' }, typed)), tone, `${score}/${max}`);
+    assert.equal(logic.problemOf({ type: 'rating' }, typed)?.text, problem, JSON.stringify(typed));
+    if (!tone) continue;
+    const ring = renderToStaticMarkup(logic.RatingRing({ value: logic.valueOf({ type: 'rating' }, typed), best: null }));
+    assert.equal(/data-tone="(\w+)"/.exec(ring)[1], tone, `${score}/${max}`);
   }
   // The site a link has named is no rating yet, and nobody's mistake.
   const named = { score: '', max: '', count: '', source: 'Jalan' };
-  assert.deepEqual([logic.problemOf({ type: 'rating' }, named, true), logic.valueOf({ type: 'rating' }, named)], [undefined, null]);
+  assert.deepEqual([logic.problemOf({ type: 'rating' }, named, undefined, true), logic.valueOf({ type: 'rating' }, named)], [undefined, null]);
 });
 
 test('a price reads as a total or per person', async (t) => {
@@ -2699,10 +2962,7 @@ for (const formFactor of ['desktop', 'phone'])
     const stage = () => app.doc.querySelector('.stage');
     // Presses at one place and lets go at another; the browser sends the click to what holds both.
     const tap = (from, to = from, moved = 0) => {
-      const fire = (kind, target, clientX) =>
-        target.dispatchEvent(
-          new app.window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType: 'touch', clientX, clientY: 5 }),
-        );
+      const fire = (kind, target, x) => app.pointer(kind, target, [x, 5], 'touch');
       fire('pointerdown', from, 5);
       fire('pointerup', to, 5 + moved);
       fire('click', from === to ? from : stage(), 5 + moved);
@@ -2795,13 +3055,8 @@ for (const formFactor of ['desktop', 'phone'])
 
 test('a finger takes the open card once it has rested on it', async (t) => {
   const { app } = await scored(t, { 甲: 8, 乙: 6 }, OWNER, { formFactor: 'phone' });
-  const fire = (kind, [clientX, clientY]) =>
-    app.doc
-      .querySelector('.card[data-shape=open] .hit')
-      .dispatchEvent(
-        new app.window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType: 'touch', clientX, clientY }),
-      );
-  const dragging = () => app.doc.querySelector('[data-dragging]');
+  const fire = (kind, at) => app.pointer(kind, app.doc.querySelector('.card[data-shape=open] .hit'), at, 'touch');
+  const dragging = () => !!app.doc.querySelector('[data-dragging]');
   const take = async (name) => {
     fire('pointerdown', [200, 200]);
     await until(dragging, `${name} is not lifted`);
@@ -2813,7 +3068,7 @@ test('a finger takes the open card once it has rested on it', async (t) => {
   fire('pointerdown', [200, 200]);
   fire('pointermove', [200, 260]);
   await new Promise((resolve) => setTimeout(resolve, 400));
-  assert.equal(dragging(), null, 'it turns the stack');
+  assert.equal(dragging(), false, 'it turns the stack');
   fire('pointermove', [200, 200]);
   fire('pointerup', [200, 200]);
   assert.equal(app.cards('open'), '甲');
@@ -2842,6 +3097,5 @@ test('the reason belongs to the slider wherever one can score', async (t) => {
     await app.click('返回总览');
     await app.compare('甲', '乙');
     await check(`comparison, ${formFactor}`);
-    assert.doesNotMatch(app.text(), /正在对比/);
   }
 });

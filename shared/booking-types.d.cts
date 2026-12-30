@@ -1,6 +1,7 @@
 export type BookingTypeId = 'hotel' | 'restaurant' | 'event' | 'tour' | 'parking' | 'other';
 // Chinese, then English.
 export type Words = [string, string];
+export type CriterionType = 'text' | 'number' | 'stars' | 'bool' | 'choice' | 'tags' | 'date' | 'money' | 'rating' | 'link';
 export type BookingType = {
   id: BookingTypeId;
   name: Words;
@@ -14,7 +15,7 @@ export type BookingType = {
   pictures: Words[];
   criteria: {
     label: Words;
-    type: 'text' | 'number' | 'stars' | 'bool' | 'choice' | 'tags' | 'date' | 'money' | 'rating' | 'link';
+    type: CriterionType;
     // Without one it has the icon of its type.
     icon?: string;
     options?: Words[];
@@ -35,5 +36,5 @@ export function keptLabel(text: string): string;
 export function datesFit(type: BookingType, from: string | null, to: string | null): boolean;
 export function partsOf(moment: string | null): { date: string | null; time: string | null };
 export function momentOf(date: string | null, time: string | null): string | null;
-export function momentsFit(start: string | null, end: string | null): boolean;
+export function momentsFit(candidate: BookingTimes, comparison: Dates, day?: string | null): boolean;
 export function bookingTimes(candidate: BookingTimes, comparison: Dates, day?: string | null): BookingTimes;

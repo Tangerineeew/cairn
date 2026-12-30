@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties } from 'react';
-import { type Bounds, Dates, Dialog, Field, outside, Row, Section, Time, useTask } from './ui';
+import { type Bounds, Dates, Dialog, Field, notify, outside, Section, Time, useTask } from './ui';
 import type { Sources } from './source';
-import { currenciesFrom, draftOf, problemOf, sourcesFrom, ValueInput, valueOf } from './values';
+import { currenciesFrom, draftOf, linkProblem, problemOf, sourcesFrom, ValueInput, valueOf, type Problem } from './values';
 import { LinkReader, type Reading } from './link-reader';
 import { isLink, ledTo, type Shared } from './shared-place';
 import { PlaceField } from './place-field';
@@ -11,7 +11,7 @@ import { imagesIn, PictureField, usePictures } from './picture-field';
 import { usePicture } from './pictures';
 import { post, type Candidate, type Comparison, type Criterion, type FoundPlace, type Rates, type ReadResult, type Value } from './api';
 import { LENGTHS } from '../shared/values.cjs';
-import { asNumber, date, t } from './i18n';
+import { asNumber, date, many, t, typedNumber } from './i18n';
 import { regionOf } from './regions';
 import { isMap, isShort, platformOf, siteOf } from '../shared/platforms.cjs';
 import { isShared } from '../shared/lines.cjs';
@@ -46,9 +46,11 @@ function sent({ name, website, address, notes, check_in, check_in_end, check_out
   };
 }
 
+const degrees = (value?: number | null) => (value == null ? '' : typedNumber(value));
+
 export function CandidateForm({
   trip,
-  comparison,
+  comparison: live,
   candidate,
   days,
   at,
@@ -71,9 +73,11 @@ export function CandidateForm({
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
+  // What the form was opened with. It stays the same while it is filled in, whatever others change.
+  const [comparison] = useState(live);
+  const booking = bookingType(comparison.type);
   const currencies = currenciesFrom(rates, comparison);
   const draft = (criterion: Criterion, value?: Value) => draftOf(criterion, value, comparison, currencies[0].id);
-  // `read` names what came from a page: fields, and the `score` and `source` of a rating. What a person changes is theirs from then on.
   const [from, to] = [candidate?.reservation_time, candidate?.reservation_end_time].map((at) => partsOf(at ?? null));
   const initial = () => ({
     fields: {
@@ -88,12 +92,13 @@ export function CandidateForm({
       time: from.time ?? '',
       end_date: to.date ?? '',
       end_time: to.time ?? '',
-      lat: String(candidate?.lat ?? ''),
-      lng: String(candidate?.lng ?? ''),
+      lat: degrees(candidate?.lat),
+      lng: degrees(candidate?.lng),
     },
     drafts: Object.fromEntries(
       comparison.criteria.map((criterion) => [criterion.id, draft(criterion, candidate?.values[criterion.id])]),
     ),
+    // What came from a page: fields, and the `score` and `source` of a rating. What a person changes is theirs from then on.
     read: [] as string[],
   });
   const [form, setForm] = useState(initial);
@@ -102,6 +107,8 @@ export function CandidateForm({
   const saved = useRef(candidate?.id);
   const pictures = usePictures(trip, candidate);
   const [problems, setProblems] = useState<Record<string, string>>({});
+  // Of the criteria, by their ids.
+  const [unfit, setUnfit] = useState<Record<string, Problem>>({});
   const { fields, drafts } = form;
   type Fields = typeof fields;
   const [found, setFound] = useState<Reading['found']>(null);
@@ -138,24 +145,32 @@ export function CandidateForm({
     const all: Part[] = [
       { key: 'name', label: t('名称', 'Name'), fields: { name: page?.name ?? '' } },
       { key: 'address', label: t('地址', 'Address'), fields: { address: page?.address ?? '' } },
-      { key: 'lat', label: t('坐标', 'Coordinates'), fields: { lat: String(page?.lat ?? ''), lng: String(page?.lng ?? '') } },
+      { key: 'lat', label: t('坐标', 'Coordinates'), fields: { lat: degrees(page?.lat), lng: degrees(page?.lng) } },
       { key: 'website', label: t('链接', 'Link'), fields: { website: url } },
     ];
-    if (rated && rating) all.push({ key: `${rated.id}:score`, label: criterionName(rated), of: rated.id, draft: { score: rating.score, max: rating.max, count: rating.count } });
+    if (rated && rating) {
+      const { score, max, count } = rating;
+      all.push({ key: `${rated.id}:score`, label: criterionName(rated), of: rated.id, draft: { score, max, count } });
+    }
     const site = { source: url && said(siteOf(url)) };
     // Nothing is sold on a map, and it is only known to be where a rating is from if it gave one.
     const map = !!url && isMap(url);
-    if (rated && (!map || rating)) all.push({ key: `${rated.id}:source`, label: t('评分来源', 'Site of the rating'), of: rated.id, draft: site });
+    if (rated && (!map || rating))
+      all.push({ key: `${rated.id}:source`, label: t('评分来源', 'Site of the rating'), of: rated.id, draft: site });
     if (price && !map) all.push({ key: `${price.id}:source`, label: t('价格来源', 'Site of the price'), of: price.id, draft: site });
     return all.filter((part) => Object.values(part.fields ?? part.draft!).some(Boolean));
   }
   // What the form has where a part would go.
   const there = ({ fields: names, of, draft }: Part) =>
-    names ? Object.keys(names).map((name) => now.current.fields[name as keyof Fields]) : Object.keys(draft!).map((name) => now.current.drafts[of!][name]);
+    names
+      ? Object.keys(names).map((name) => now.current.fields[name as keyof Fields])
+      : Object.keys(draft!).map((name) => now.current.drafts[of!][name]);
   const isGap = (part: Part) => !there(part).some(Boolean);
   // A site goes with its score, so without another score there is no other site. A page has no price, so that of a price is never another.
-  const differs = (part: Part, _at: number, all: Part[]) =>
-    !isGap(part) && (!part.key.endsWith(':source') || (part.of === rated?.id && all.some(({ key }) => key.endsWith(':score')))) && there(part).join('\n') !== Object.values(part.fields ?? part.draft!).join('\n');
+  const differs = (part: Part, _at: number, all: Part[]) => {
+    const alone = part.key.endsWith(':source') && !(part.of === rated?.id && all.some(({ key }) => key.endsWith(':score')));
+    return !isGap(part) && !alone && there(part).join('\n') !== Object.values(part.fields ?? part.draft!).join('\n');
+  };
   function take(parts: Part[]) {
     setForm((old) => ({
       fields: Object.assign({ ...old.fields }, ...parts.map((part) => part.fields)),
@@ -168,7 +183,8 @@ export function CandidateForm({
   // person is asked, and about the link apart: that one is known even where nothing could be read.
   function conclude(url: string, known: Part[], outcome: { page: ReadResult } | { problem: string }, shared?: Shared) {
     const page = 'page' in outcome ? outcome.page : undefined;
-    const good = !!page && !page.failed && !!page.platform && (page.platform !== 'share' || !!page.name || !!page.address || page.lat !== null);
+    const placed = !!page && (!!page.name || !!page.address || page.lat !== null);
+    const good = !!page && !page.failed && !!page.platform && (page.platform !== 'share' || placed);
     const site = url && said(siteOf(url));
     const told = !!shared && page?.platform === 'share';
     const map = !!url && isMap(url);
@@ -192,16 +208,20 @@ export function CandidateForm({
     ];
     const count = read.filter(([, value]) => value).length;
     // Only what is still to be filled in is worth a word.
-    const held = [now.current.fields.name, now.current.fields.address, now.current.fields.lat, ...(rated ? [now.current.drafts[rated.id].score] : []), pictures.chosen()];
+    const { fields, drafts } = now.current;
+    const held = [fields.name, fields.address, fields.lat, ...(rated ? [drafts[rated.id].score] : []), pictures.chosen()];
     const missing = read.filter(([, value], index) => !value && !held[index]).map(([label]) => label);
     const same = !gaps.length && !differing.length && !drawn;
-    const placeless = !now.current.fields.lat.trim() && !now.current.fields.lng.trim();
-    const lacking = placeless && page?.lat == null;
+    const lacking = !fields.lat.trim() && !fields.lng.trim() && page?.lat == null;
     // A map that told nothing can still be made up for with the name that is there.
-    const seek = lacking && (told || (map && !good)) ? page?.name || now.current.fields.name.trim() : '';
+    const seek = lacking && (told || (map && !good)) ? page?.name || fields.name.trim() : '';
     if (seek) setSought({ name: seek });
     const notes = told ? [
-      shared.doubt === 'shifted' && t('Google 地图在中国大陆的坐标可能偏移几百米，请核对。', 'In mainland China, coordinates from Google Maps can be a few hundred metres off. Please check them.'),
+      shared.doubt === 'shifted' &&
+        t(
+          'Google 地图在中国大陆的坐标可能偏移几百米，请核对。',
+          'In mainland China, coordinates from Google Maps can be a few hundred metres off. Please check them.',
+        ),
       good && same && t('内容与已填写的相同。', 'It is what you already have.'),
     ] : [
       good && missing.length > 0 && t(`没有读到：${missing.join('、')}。`, `Not found there: ${missing.join(', ')}.`),
@@ -213,19 +233,25 @@ export function CandidateForm({
     const named = site.replace(/^(?=\w)|(?<=\w)$/g, ' ');
     const search = t('请在“地点”中搜索', 'please search under “Place”');
     const next = map && lacking ? search : t('请手动填写', 'please fill in the form');
-    const doubt = told && (shared.doubt === 'far' ? t('链接里的坐标超出范围', 'The coordinates in the link are out of range') : shared.doubt === 'centre' && t('链接里只有地图中心', 'The link only has the middle of the map'));
+    const doubt =
+      told &&
+      ((shared.doubt === 'far' && t('链接里的坐标超出范围', 'The coordinates in the link are out of range')) ||
+        (shared.doubt === 'centre' && t('链接里只有地图中心', 'The link only has the middle of the map')));
     const doubted = doubt && doubt + (lacking ? t('，', ', so ') + search : t('，保留了原来的坐标', ', so your coordinates stay'));
-    const taken = shared?.text ? t(`已从分享文字取得${got.join('、')}`, `From the shared text: ${got.join(', ')}`) : t(`已从链接取得${got.join('、')}`, `From the link: ${got.join(', ')}`);
+    const taken = shared?.text
+      ? t(`已从分享文字取得${got.join('、')}`, `From the shared text: ${got.join(', ')}`)
+      : t(`已从链接取得${got.join('、')}`, `From the link: ${got.join(', ')}`);
     // What came of it and what to do next, in one sentence.
     function outcomeText() {
       if ('problem' in outcome) return outcome.problem;
-      if (good && !told) return t(`已从${named}读取 ${count} 项`, `Read ${count} details from ${site}`);
+      if (good && !told) return t(`已从${named}读取 ${count} 项`, `Read ${many(count, 'detail')} from ${site}`);
       if (good) {
         if (doubted) return `${taken}${t('，但', '. ')}${doubted}`;
         return lacking ? `${taken}${t('，坐标', '. For coordinates, ')}${search}` : taken;
       }
       if (doubted) return doubted;
-      if (map && platformOf(url)?.id === 'naver') return t('NAVER Map 暂时不提供坐标，请在“地点”中搜索', 'NAVER Map does not provide coordinates for now, so please search under “Place”');
+      if (map && platformOf(url)?.id === 'naver')
+        return t('NAVER Map 暂时不提供坐标，请在“地点”中搜索', 'NAVER Map does not provide coordinates for now, so please search under “Place”');
       if (told) return t(`这个${named}链接不含地点信息，${next}`, `This ${site} link does not say which place it is, so ${next}`);
       if (page!.failed) return t(`未能读取这个${named}链接，${next}`, `This ${site} link could not be read, so ${next}`);
       return t(`不支持自动读取这个${named}链接，${next}`, `This ${site} link cannot be read automatically, so ${next}`);
@@ -240,7 +266,13 @@ export function CandidateForm({
     });
     const names = differing.map(({ label }) => label);
     // Only what the page itself had. That its link and its site went in along with it is no news.
-    const filled = [...gaps.filter(({ key }) => !known.some((one) => one.key === key)).map(({ label }) => label), ...(drawn ? [t('图片', 'Pictures')] : [])];
+    const fresh = gaps.filter(({ key }) => !known.some((one) => one.key === key));
+    const filled = [...fresh.map(({ label }) => label), ...(drawn ? [t('图片', 'Pictures')] : [])];
+    const kept = t(
+      `已填写的${names.join('、')}${told ? '与分享的不同' : '与网页不同'}，未改动。`,
+      `Kept what you have for: ${names.join(', ')}.`,
+    );
+    const instead = told ? t('改用分享的内容', 'Use what was shared') : t('改用网页内容', 'Use the page instead');
     setFound({
       good,
       text: outcomeText(),
@@ -249,7 +281,7 @@ export function CandidateForm({
       filled: told && filled.length === got.length ? [] : filled,
       notes: notes.filter((note) => typeof note === 'string'),
       offers: [
-        ...(names.length ? [offer('page', told ? t(`已填写的${names.join('、')}与分享的不同，未改动。`, `Kept what you have for: ${names.join(', ')}.`) : t(`已填写的${names.join('、')}与网页不同，未改动。`, `Kept what you have for: ${names.join(', ')}.`), told ? t('改用分享的内容', 'Use what was shared') : t('改用网页内容', 'Use the page instead'))] : []),
+        ...(names.length ? [offer('page', kept, instead)] : []),
         ...(relinked ? [offer('link', t('保留了原来的链接。', 'Kept the link you had.'), t('改用这个链接', 'Use this link'))] : []),
       ],
     });
@@ -301,14 +333,15 @@ export function CandidateForm({
   }
   // A link written by hand names the site of a rating and of a price that have none.
   function nameSite() {
-    if (isLink(fields.website)) take(pageParts(fields.website.trim()).filter((part) => part.of && (isGap(part) || form.read.includes(part.key))));
+    if (!isLink(fields.website)) return;
+    take(pageParts(fields.website.trim()).filter((part) => part.of && (isGap(part) || form.read.includes(part.key))));
   }
 
   // The place is what was searched for, so it goes in as it is; the name only where there is none.
   // An address that was shared is that of the place itself, so it stays until told otherwise; the answer is whether it did.
   function settle({ name, address, lat, lng }: FoundPlace) {
     const keeps = !!sought && !!address && !!fields.address.trim() && address !== fields.address.trim();
-    change({ lat: String(lat), lng: String(lng), ...(address && !keeps && { address }), ...(!fields.name.trim() && { name }) });
+    change({ lat: degrees(lat), lng: degrees(lng), ...(address && !keeps && { address }), ...(!fields.name.trim() && { name }) });
     return keeps;
   }
 
@@ -317,71 +350,87 @@ export function CandidateForm({
     const images = imagesIn(list);
     if (!images.length) return;
     event.preventDefault();
-    void pictures.add(images);
+    if (!busy) void pictures.add(images);
   }
 
   function check() {
     const found: Record<string, string> = {};
     if (!fields.name.trim()) found.name = t('请填写名称', 'Give it a name');
-    if (fields.website.trim() && !isLink(fields.website))
-      found.website = t('链接应以 http:// 或 https:// 开头', 'A link starts with http:// or https://');
+    const badLink = fields.website.trim() && linkProblem(fields.website);
+    if (badLink) found.website = badLink;
     if (fields.lat.trim() || fields.lng.trim())
       for (const [name, most] of [['lat', 90], ['lng', 180]] as const)
         if (Math.abs(asNumber(fields[name]) ?? Infinity) > most)
           found[name] = fields[name].trim()
-            ? t('纬度在 -90 到 90 之间，经度在 -180 到 180 之间', 'A latitude is from -90 to 90, a longitude from -180 to 180')
+            ? t(`请填写 -${most} 到 ${most}`, `From -${most} to ${most}`)
             : t('请同时填写纬度和经度', 'Write both latitude and longitude');
     for (const name of ['date', 'end_date'] as const)
       if (fields[name] !== first.fields[name]) Object.assign(found, outside(name, fields[name], days));
-    const mine = sent(fields);
-    if (!momentsFit(mine.reservation_time, mine.reservation_end_time))
-      found.end_time = t(
-        '须晚于开始时间，跨夜时请填写结束日期',
-        'Must be after the start. Past midnight, fill in the end date',
-      );
-    for (const criterion of comparison.criteria) {
-      const problem = problemOf(criterion, drafts[criterion.id], form.read.includes(`${criterion.id}:source`));
-      if (problem) found[criterion.id] = problem;
+    const [mine, before] = [sent(fields), sent(first.fields)];
+    const moved = (['reservation_time', 'reservation_end_time'] as const).some((name) => mine[name] !== before[name]);
+    if (moved && !momentsFit(mine, comparison)) {
+      const timed = !!fields.end_time;
+      found[timed ? 'end_time' : 'end_date'] = timed
+        ? t('须晚于开始时间，跨夜时请填写结束日期', 'After the start. Overnight, add an end date')
+        : t('结束日期不能早于开始日期', 'The end cannot be before the start');
     }
+    const bad: Record<string, Problem> = {};
+    for (const criterion of comparison.criteria.filter(isChanged)) {
+      const problem = problemOf(criterion, drafts[criterion.id], booking, form.read.includes(`${criterion.id}:source`));
+      if (problem) bad[criterion.id] = problem;
+    }
+    setUnfit(bad);
+    const wrong = Object.keys({ ...found, ...bad }).length > 0;
     setProblems(found);
-    if (Object.keys(found).length)
-      window.setTimeout(() => document.querySelector<HTMLElement>('dialog [aria-invalid="true"]')?.focus());
-    return !Object.keys(found).length;
+    return !wrong;
   }
 
-  // Only what changed is sent, so someone else's edit to another field survives.
+  const isChanged = ({ id }: Criterion) => JSON.stringify(drafts[id]) !== JSON.stringify(first.drafts[id]);
+  // Only what changed is sent, so someone else's edit to another field survives. The answer names what no longer has a place.
   async function saveFields() {
     const id = saved.current;
+    const fits = ({ id, type }: Criterion) => live.criteria.some((one) => one.id === id && one.type === type);
     const values: Record<string, Value | null> = {};
-    for (const criterion of comparison.criteria) {
-      if (!id || JSON.stringify(drafts[criterion.id]) !== JSON.stringify(first.drafts[criterion.id])) {
-        const value = valueOf(criterion, drafts[criterion.id]);
-        if (value !== null || id) values[criterion.id] = value;
-      }
+    for (const criterion of comparison.criteria.filter((one) => fits(one) && (!id || isChanged(one)))) {
+      const value = valueOf(criterion, drafts[criterion.id]);
+      if (value !== null || id) values[criterion.id] = value;
     }
+    const placeless = (unsaved: string[]) =>
+      comparison.criteria
+        .filter((one) => isChanged(one) && valueOf(one, drafts[one.id]) !== null && (!fits(one) || unsaved.includes(one.id)))
+        .map(criterionName);
     const body: Record<string, unknown> = {};
     const [mine, before] = [sent(fields), sent(first.fields)];
     for (const name of Object.keys(mine) as (keyof typeof mine)[])
       if (!id || mine[name] !== before[name]) body[name] = mine[name];
     if (!id || fields.lat !== first.fields.lat || fields.lng !== first.fields.lng)
       Object.assign(body, { lat: asNumber(fields.lat), lng: asNumber(fields.lng) });
-    if (id && !Object.keys(body).length && !Object.keys(values).length) return;
-    const answer = await post<{ id: string }>('save-candidate', trip, {
+    if (id && !Object.keys(body).length && !Object.keys(values).length) return placeless([]);
+    const answer = await post<{ id: string; unsaved: string[] }>('save-candidate', trip, {
       ...(id ? { id } : { comparison_id: comparison.id }),
       ...body,
       values,
     });
     saved.current = answer.id;
     setFirst(form);
+    return placeless(answer.unsaved);
   }
 
   const save = () =>
     check() &&
     run(async () => {
-      await saveFields();
+      const placeless = await saveFields();
       // The candidate is there from now on, whatever becomes of its pictures.
       const all = await pictures.send(saved.current!);
       await onSaved();
+      if (placeless.length)
+        notify(
+          'error',
+          t(
+            `${placeless.map((name) => `“${name}”`).join('、')}已被其他成员删除或更改类型，填写的内容未保存。`,
+            `Another member changed the criteria, so what you entered here was not saved: ${placeless.join(', ')}.`,
+          ),
+        );
       if (all) onClose();
     });
   const retry = (key: string) =>
@@ -390,7 +439,6 @@ export function CandidateForm({
       await onSaved();
     });
 
-  const booking = bookingType(comparison.type);
   const times: [keyof Fields, string][] = booking.stay
     ? stayClocks()
     : [
@@ -407,7 +455,7 @@ export function CandidateForm({
       sources={sources}
       near={comparison.date_from ?? undefined}
       needed={criterion === price && !drafts[criterion.id].amount}
-      problem={problems[criterion.id]}
+      problem={unfit[criterion.id]}
       onChange={(typed) =>
         setForm((old) => ({
           ...old,
@@ -451,8 +499,9 @@ export function CandidateForm({
         error: problems.name,
         first: !candidate,
       }}
-      guard={[fields, drafts, pictures.entered]}
-      busy={busy || reading || pictures.reading}
+      guard={JSON.stringify([fields, drafts]) !== JSON.stringify([first.fields, first.drafts]) || pictures.changed}
+      busy={reading || pictures.reading}
+      saving={busy}
       extra={busy && uploading > 0 && t(`正在上传图片，还剩 ${uploading} 张`, `Sending pictures, ${uploading} to go`)}
       aside={
         onArchive && { label: t('归档', 'Archive'), icon: 'archive', leaves: true, run: onArchive }
@@ -467,7 +516,12 @@ export function CandidateForm({
             phone={phone}
             open={pulled}
             onOpen={setPulled}
-            reading={{ busy: reading, found: told, read: (url, from) => void readPage(url, from?.clip, from?.shared), refuse: (text) => setFound({ good: false, text, filled: [], notes: [], offers: [] }) }}
+            reading={{
+              busy: reading,
+              found: told,
+              read: (url, from) => void readPage(url, from?.clip, from?.shared),
+              refuse: (text) => setFound({ good: false, text, filled: [], notes: [], offers: [] }),
+            }}
           />
         ),
       }}
@@ -480,38 +534,59 @@ export function CandidateForm({
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => drop(event, event.dataTransfer)}
       >
-        <PlaceField {...{ trip, fields, problems }} comparisonId={comparison.id} sought={sought} onChange={change} onPick={settle} onLink={nameSite} />
+        <PlaceField
+          {...{ trip, fields, problems, sought }}
+          comparisonId={comparison.id}
+          onChange={change}
+          onPick={settle}
+          onLink={nameSite}
+        />
         <PictureField {...{ trip, comparison, pictures, busy }} onRetry={(key) => void retry(key)} />
         <Section icon="clock" title={t('时间', 'Times')} part="times">
-          <Row error={problems.date ?? problems.end_date ?? problems.end_time}>
+          <div className="row">
             {!booking.stay && (
               <Dates
                 trip={days}
                 near={comparison.date_from ?? undefined}
                 ends={[
-                  { label: t('日期', 'Date'), value: fields.date, wrong: !!problems.date, onChange: (day) => put('date', day) },
-                  { label: t('结束日期', 'End date'), value: fields.end_date, wrong: !!problems.end_date, onChange: (day) => put('end_date', day) },
+                  { label: t('日期', 'Date'), value: fields.date, wrong: problems.date, onChange: (day) => put('date', day) },
+                  {
+                    label: t('结束日期', 'End date'),
+                    value: fields.end_date,
+                    wrong: problems.end_date,
+                    onChange: (day) => put('end_date', day),
+                  },
                 ]}
               />
             )}
             {times.map(([name, label]) => (
-              <Field key={name} label={label}>
+              <Field key={name} label={label} error={problems[name]}>
                 <Time label={label} wrong={!!problems[name]} value={fields[name]} onChange={(time) => put(name, time)} />
               </Field>
             ))}
-          </Row>
+          </div>
           {!booking.stay && !fields.date && comparison.date_from && (
-            <p className="sub">{t(`未填写日期时，按对比的 ${date(comparison.date_from)}`, `Without a date, it is ${date(comparison.date_from)}, as in the comparison`)}</p>
+            <p className="sub">
+              {t(
+                `未填写日期时，按对比的 ${date(comparison.date_from)}`,
+                `Without a date, it is ${date(comparison.date_from)}, as in the comparison`,
+              )}
+            </p>
           )}
         </Section>
         {runs.length > 0 && (
           <Section icon="criteria" title={t('比较项', 'Criteria')}>
-            <div className={arranged ? 'props above' : 'props'} style={{ '--letters': longest(comparison.criteria.map(criterionName)) } as CSSProperties}>
+            <div
+              className={arranged ? 'props above' : 'props'}
+              style={{ '--letters': longest(comparison.criteria.map(criterionName)) } as CSSProperties}
+            >
               {runs.map(({ kind, criteria }) =>
                 kind === 'whole' ? (
                   criteria.map(inputOf)
                 ) : arranged && kind !== 'ticks' ? (
-                  <div key={criteria[0].id} className="beside" style={{ '--of': criteria.length } as CSSProperties}>{criteria.map(cellOf)}</div>
+                  <div key={criteria[0].id} className="beside" style={{ '--of': criteria.length } as CSSProperties}>
+                    {criteria.map(cellOf)}
+                  </div>
                 ) : (
                   <div key={criteria[0].id} className={kind}>{criteria.map(inputOf)}</div>
                 ),

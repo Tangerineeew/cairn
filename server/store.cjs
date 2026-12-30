@@ -63,6 +63,13 @@ const insert = (table, row) => ({
     .map(() => '?')
     .join(', ')})`,
 });
+// Only as long as its owner is there: somebody else may delete that at any time. What was not written shows as no change.
+const insertInto = (parent, id, table, row) => ({
+  args: [...Object.values(row), id],
+  sql: `INSERT INTO ${table} (${Object.keys(row).join(', ')}) SELECT ${Object.keys(row)
+    .map(() => '?')
+    .join(', ')} WHERE EXISTS (SELECT 1 FROM ${parent} WHERE id = ?)`,
+});
 const update = (table, id, row, key = 'id') => ({
   args: [...Object.values(row), id],
   sql: `UPDATE ${table} SET ${Object.keys(row)
@@ -140,6 +147,7 @@ module.exports = {
   initialize,
   one,
   insert,
+  insertInto,
   update,
   removeCandidates,
   removeComparisons,

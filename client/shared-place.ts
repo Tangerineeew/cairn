@@ -7,12 +7,11 @@ import { isMap, platformOf } from '../shared/platforms.cjs';
 import type { PageInfo } from '../shared/page-info.cjs';
 
 // What a map says about a place, in the text its app shares and in the address of a link or of where a short one leads. No page of a map
-// is read. No map
-// documents its text, so it is read by what the lines look like, and what is in doubt is left out.
+// is read. No map documents its text, so it is read by what the lines look like, and what is in doubt is left out.
 
 // `far`: the coordinates are beyond what there is, as when they are the wrong way round. `shifted`: Google draws mainland China displaced.
 // `centre`: there is only the middle of the map.
-export type Doubt = 'far' | 'shifted' | 'centre';
+type Doubt = 'far' | 'shifted' | 'centre';
 export type Shared = Pick<PageInfo, 'name' | 'address' | 'lat' | 'lng' | 'rating'> & { url: string; text: boolean; doubt?: Doubt };
 export type Unread = 'several' | 'unknown';
 
@@ -28,6 +27,8 @@ const HEADER = new RegExp(String.raw`^(?:naver|네이버|google|구글|谷歌|�
 const LABEL = /^(?:(地址|地點|住所|주소|address)|(名称|名稱|店名|이름|name)|(?:电话|電話|전화|tel|phone|营业时间|営業時間|영업시간|hours))\s*[:：]\s*/i;
 const PIN = /^(?:dropped pin|已放置的图钉|標示的位置|마커로 표시된 위치)$/i;
 const RATING = /(\d(?:\.\d)?)\s*[★⭐]|(?:[★⭐☆]+|评分|評分|별점|평점|\brating)\s*[:：]?\s*(\d(?:\.\d)?)(?![\d.,]*\d)(?:\s*\/\s*(5|10)(?!\d))?/iu;
+// What is neither a name nor an address: a heading, a price, a score or a number to call.
+const NEITHER = [HEADER, PIN, RATING, /^[¥￥₩$€]|^[+\d\s()-]+$|^\d+°/, /^(?:复制|複製)/];
 
 const CJK = /[\u3040-\u9fff\uac00-\ud7af]/;
 const KOREAN = /^(?:(?:대한민국|한국)\s+)?(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|충청[북남]도|전라[북남]도|경상[북남]도)(?:특별시|광역시|특별자치시|특별자치도|도|시)?\s+(?:\S+[시군구읍면](?:\s|$)|\S+[로길동리]\s*\d)/;
@@ -82,9 +83,7 @@ function placeIn(text: string) {
     if (!said) continue;
     if (label?.[1]) address ||= said;
     else if (label?.[2]) name ||= said;
-    // Neither a price, a score, coordinates or a number to call.
-    else if (!label && !HEADER.test(line) && !PIN.test(line) && !RATING.test(line) && !pointOf(line) && !/^[¥￥₩$€]|^[+\d\s()-]+$|^\d+°/.test(line) && !/^(?:复制|複製)/.test(line))
-      rest.push({ text: said, address: addressed(said) });
+    else if (!label && !pointOf(line) && !NEITHER.some((kind) => kind.test(line))) rest.push({ text: said, address: addressed(said) });
   }
   const most = Math.max(...rest.map((line) => line.address), 0);
   const at = address || !most ? -1 : rest.findIndex((line) => line.address === most);
@@ -125,7 +124,7 @@ const decoded = (text: string) => {
 function inGoogle({ pathname, searchParams }: URL): InLink {
   if (/\/maps\/(?:dir|placelists)\b/.test(pathname) || searchParams.has('daddr')) return none;
   const path = decoded(pathname);
-  const words = [/\/maps\/(?:place|search)\/([^/@]+)/.exec(path)?.[1], searchParams.get('query'), searchParams.get('q')].find(Boolean) ?? '';
+  const words = /\/maps\/(?:place|search)\/([^/@]+)/.exec(path)?.[1] || searchParams.get('query') || searchParams.get('q') || '';
   const pins = [...new Set([...path.matchAll(/!3d(-?[\d.]+)!4d(-?[\d.]+)/g)].map(([, lat, lng]) => `${lat},${lng}`))];
   const pair = pins.length ? (pins.length === 1 ? pointOf(pins[0]) : null) : (pointOf(words) ?? pointOf(searchParams.get('ll') ?? ''));
   const found = located(pair, pointOf(words) || /^\d+°/.test(words) ? '' : words);
@@ -172,7 +171,8 @@ export const ledTo = (shared: Shared, target: string) => joined(shared.url, shar
 export function readShared(pasted: string): Shared | Unread {
   const text = clean(pasted).trim();
   if (!text || text.length > MOST) return 'unknown';
-  const links = isLink(text) ? [text] : [...new Set((text.match(LINK) ?? []).map((link) => link.replace(/[)\]}>,.;:!?'"]+$/, '')).filter((link) => URL.canParse(link)))];
+  const inText = () => (text.match(LINK) ?? []).map((link) => link.replace(/[)\]}>,.;:!?'"]+$/, '')).filter((link) => URL.canParse(link));
+  const links = isLink(text) ? [text] : [...new Set(inText())];
   // A place may come with its own website.
   const maps = links.filter(isMap);
   const url = links.length > 1 ? (maps.length === 1 ? maps[0] : null) : (links[0] ?? '');

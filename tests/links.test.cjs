@@ -4,11 +4,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { PLATFORMS, platformOf, readLink } = require('../server/links.cjs');
 const { HOST } = require('../server/places.cjs');
-const { isPublic, redirectOf } = require('../server/fetch.cjs');
 const { pageInfo } = require('../shared/page-info.cjs');
 const fs = require('node:fs');
-const https = require('node:https');
-const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const { PLATFORMS: SITES, isMap, isShort, siteOf } = require('../shared/platforms.cjs');
 const { BOOKING_TYPES } = require('../shared/booking-types.cjs');
@@ -17,6 +14,19 @@ const { setup, network, withCandidate, manifest, OWNER, FRIEND, TRIP, STAY } = r
 const log = { warn() {} };
 const page = (ld, og = '') =>
   `<html><head>${og}<script type="application/ld+json">${typeof ld === 'string' ? ld : JSON.stringify(ld)}</script></head></html>`;
+// Every time limit is over almost at once. The result has how long each would have been.
+function hurried(t) {
+  const limits = [];
+  const wait = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (limit) => {
+    limits.push(limit);
+    return wait(limit && 20);
+  });
+  // A signal alone does not keep Node running.
+  const running = setTimeout(() => {}, 5000);
+  t.after(() => clearTimeout(running));
+  return limits;
+}
 const PICTURE = { headers: { 'content-type': 'image/jpeg' }, body: 'jpeg' };
 const JALAN = 'https://www.jalan.net/yad000000/';
 
@@ -69,7 +79,7 @@ test('links are reduced to their listing', () => {
 });
 
 test('a link names its platform, and only a map is a map', () => {
-  for (const [link, name] of [
+  for (const [link, name, map = ['Google Maps', 'Amap'].includes(name)] of [
     ['https://www.booking.com/hotel/xx/a.html', 'Booking.com'],
     ['https://notbooking.com/hotel', 'notbooking.com'],
     ['https://booking.com.example.org/', 'booking.com.example.org'],
@@ -95,11 +105,13 @@ test('a link names its platform, and only a map is a map', () => {
     ['https://www.google.com/travel/hotels', 'google.com'],
     ['https://goo.gl/abc', 'goo.gl'],
     ['https://example.com/www.google.com/maps/', 'example.com'],
+    ['https://naver.me/a', 'NAVER', true],
+    ['https://m.place.naver.com/place/1', 'NAVER', true],
+    ['https://booking.naver.com/a', 'NAVER'],
   ]) {
     assert.equal(siteOf(link)[1], name, link);
-    assert.equal(isMap(link), ['Google Maps', 'Amap', 'NAVER Map'].includes(name), link);
+    assert.equal(isMap(link), map, link);
   }
-  for (const [link, map] of [['https://naver.me/a', true], ['https://m.place.naver.com/place/1', true], ['https://booking.naver.com/a', false]]) assert.equal(isMap(link), map, link);
 });
 
 test('every row of the platforms is complete', () => {
@@ -112,7 +124,13 @@ test('every row of the platforms is complete', () => {
     assert.ok(name.length > 1 && links.length && suited.length && suited.every((type) => types.includes(type)), id);
 });
 
-test('private addresses are recognised in every notation', () => {
+test('private addresses are recognised in every notation', async (t) => {
+  const reached = (address, times) =>
+    t.test(address || 'nothing', async (inner) => {
+      const asked = network(inner, {}, { 'www.jalan.net': [address] });
+      await readLink(JALAN, log);
+      assert.equal(asked.length, times);
+    });
   for (const address of [
     '127.0.0.1',
     '10.1.2.3',
@@ -135,8 +153,8 @@ test('private addresses are recognised in every notation', () => {
     'localhost',
     '',
   ])
-    assert.equal(isPublic(address), false, address);
-  for (const address of ['93.184.216.34', '2606:4700:4700::1111']) assert.equal(isPublic(address), true, address);
+    await reached(address, 0);
+  for (const address of ['93.184.216.34', '2606:4700:4700::1111']) await reached(address, 1);
 });
 
 test("a read stays on the platform's public hosts", async (t) => {
@@ -201,29 +219,19 @@ test('a short link of a map is asked once where it leads, and nothing is asked t
     ['a redirect to nowhere', google, { status: 302 }, null],
     ['no redirect', google, { body: 'x' }, null],
     ['a dead link', amap, { status: 404 }, null],
-    ['no answer in time', google, { error: new DOMException('The operation was aborted due to timeout', 'TimeoutError') }, null],
+    ['no answer in time', google, { hangs: true }, null],
     ['a private DNS answer', google, to(place), null, 0, { 'maps.app.goo.gl': ['10.0.0.5'] }],
   ]) {
     await t.test(what, async (inner) => {
+      const limits = hurried(inner);
       const [asked, said] = [network(inner, { [new URL(link).hostname]: answer }, addresses), []];
       const [platform, site] = link === amap ? ['amap', 'Amap'] : ['google-maps', 'Google Maps'];
       assert.deepEqual(await readLink(link, { warn: (line) => said.push(line) }), { platform, site, ...(target ? { target } : { failed: true }) });
+      assert.deepEqual(limits, Array(times).fill(10_000));
       assert.deepEqual(asked, times ? [link.replace('http:', 'https:')] : []);
       assert.deepEqual([said.length, /AbCd|EfGh|place|p=/.test(said.join())], [target ? 0 : 1, false], 'the log does not say which link it was');
     });
   }
-  await t.test('the time limit ends the wait', async (inner) => {
-    network(inner, {});
-    inner.mock.method(https, 'request', (_url, { signal }) => {
-      const sent = new EventEmitter();
-      signal.addEventListener('abort', () => sent.emit('error', signal.reason));
-      return Object.assign(sent, { end() {} });
-    });
-    // A signal alone does not keep Node running.
-    const running = setTimeout(() => {}, 5000);
-    await assert.rejects(redirectOf(google, ['maps.app.goo.gl'], 20), { name: 'TimeoutError' });
-    clearTimeout(running);
-  });
   for (const link of ['https://goo.gl/maps/AbCd1234', 'https://naver.me/AbCd1234', 'https://maps.app.goo.gl/', wb, place])
     await t.test(`never asked: ${link.slice(0, 40)}`, async (inner) => {
       const asked = network(inner, {});
@@ -487,6 +495,9 @@ test('with a key, Amap is asked for mainland China and its answers are checked',
       ['Blue Note', 'Blue Frog', false],
       ['中山东一路18号', '某某大楼', true, { address: '中山东一路18号' }],
       ['中山东一路', '某某大楼', false, { address: '中山东一路18号' }],
+      // A number lets only the word it is in be found in the address.
+      ['徐家汇 9号线', '某某大楼', false, { address: '徐家汇9号线出口' }],
+      ['徐家汇 9号线', '徐家汇站', true, { address: '9号线;11号线' }],
       ['上海', '上海', true],
       ['!?', '外滩', false],
       ['外滩', '外滩', false, { adcode: '810000' }],
@@ -498,8 +509,7 @@ test('with a key, Amap is asked for mainland China and its answers are checked',
 
   // The search goes on without Amap, and the admin can read why it had to.
   await t.test('what goes wrong', async (inner) => {
-    // As Node reports a request that its signal ended.
-    const late = Object.assign(new Error(`https://${AMAP}/?key=${KEY}`), { name: 'AbortError', cause: AbortSignal.abort(new DOMException('', 'TimeoutError')).reason });
+    hurried(inner);
     for (const [amap, reason] of [
       [refused('10001'), /key is not valid.*10001/],
       [refused('10009'), /another platform/],
@@ -509,8 +519,8 @@ test('with a key, Amap is asked for mainland China and its answers are checked',
       [json(null), /refused/],
       [json({}, { body: `<${KEY}` }), /not readable/],
       [{ status: 500 }, /answered 500/],
-      [{ error: late }, /no answer in time/],
-      [{ error: new Error(late.message) }, /no connection/],
+      [{ hangs: true }, /no answer in time/],
+      [{ error: new Error(`https://${AMAP}/?key=${KEY}`) }, /no connection/],
     ]) {
       const { names, hosts } = await search(inner, { amap });
       assert.deepEqual([names, hosts, world.logs.length], [['Known'], [AMAP, HOST], 1], String(reason));

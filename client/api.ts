@@ -1,9 +1,10 @@
 import { t } from './i18n';
+import manifest from '../trek-plugin.json';
 import type { PageInfo, Rating } from '../shared/page-info.cjs';
 import { PICTURE, type Tax } from '../shared/values.cjs';
-import type { BookingTimes, BookingTypeId, StayTimes } from '../shared/booking-types.cjs';
+import type { BookingTimes, BookingTypeId, CriterionType, StayTimes } from '../shared/booking-types.cjs';
 
-export type CriterionType = 'text' | 'number' | 'stars' | 'bool' | 'choice' | 'tags' | 'date' | 'money' | 'rating' | 'link';
+export type { CriterionType };
 export type Basis = 'total' | 'person';
 export type CriterionDraft = {
   label: string;
@@ -95,7 +96,7 @@ declare global {
 function explain(code: string) {
   switch (code) {
     case 'no_access':
-      return t('你不是这次旅行的成员，无法查看此内容。', 'You are not a member of this trip.');
+      return t('你不是这次旅行的成员，无法查看此内容。', 'You are not a member of this trip, so you cannot view this.');
     case 'read_only':
       return t('你没有编辑这次旅行的权限。', 'You do not have permission to edit this trip.');
     case 'no_booking':
@@ -116,6 +117,8 @@ function explain(code: string) {
         '退房日须晚于入住日，且两天都在行程内。',
         'Check-out must be after check-in, and both days must be in the trip.',
       );
+    case 'booking_times':
+      return t('这项预订的结束时间早于开始时间，请先修改候选的时间。', 'This booking would end before it starts. Change the times of the candidate first.');
     case 'option_used':
       return t('其他人刚在此处填写了会被清除的内容，请重新打开后再保存。', 'Somebody just filled in something this would clear. Open it again before you save.');
     case 'too_many':
@@ -125,9 +128,12 @@ function explain(code: string) {
     case 'trip_full':
       return t('这次旅行的图片空间已用完，请先删除不需要的图片。', 'This trip has used up its room for pictures. Remove some first.');
     case 'full':
-      return t('Cairn 的存储空间已用完，请删除不需要的图片或对比。', 'Cairn has run out of storage. Delete pictures or comparisons you no longer need.');
+      return t(
+        `${manifest.name} 的存储空间已用完，请删除不需要的图片或对比。`,
+        `${manifest.name} has run out of storage. Delete pictures or comparisons you no longer need.`,
+      );
     case 'invalid':
-      return t('部分内容格式有误，请检查。', 'Something is not filled in correctly.');
+      return t('部分内容格式有误，请检查。', 'Something is not filled in correctly. Please check it.');
     case 'search_quota':
       return t('公共搜索的额度已用完，请稍后再试，或手动填写。', 'The shared search allowance is used up. Try again later, or fill it in by hand.');
     case 'search_failed':

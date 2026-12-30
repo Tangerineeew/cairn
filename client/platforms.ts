@@ -13,7 +13,7 @@ export const platformNamed = (source: string) => KNOWN.get(plain(source));
 export const sourceKey = (source: string) => platformNamed(source)?.id ?? plain(source);
 
 // What a source is offered as: its name, the heading it stands under, and what else it is found by.
-export type Offer = { id: string; text: string; finds: string; head?: string };
+type Offer = { id: string; text: string; finds: string; head?: string };
 const offer = (name: string, head?: string): Offer => {
   const platform = platformNamed(name);
   return { id: name, text: name, head, finds: platform ? wordsOf(platform).join(' ') : '' };

@@ -87,9 +87,9 @@ const headersFor = (accept) => ({
 
 // Where a link leads, or '' if nowhere. Its body is not read and nothing is asked of that address, so it can be any: the caller has to
 // check whether it is one it wants.
-async function redirectOf(raw, hosts, timeout = TIMEOUT_MS) {
+async function redirectOf(raw, hosts) {
   const url = checkedUrl(raw, hosts);
-  const response = await request(url, await publicAddresses(url.hostname), headersFor('text/html'), AbortSignal.timeout(timeout));
+  const response = await request(url, await publicAddresses(url.hostname), headersFor('text/html'), AbortSignal.timeout(TIMEOUT_MS));
   response.destroy();
   const { statusCode: status, headers } = response;
   return status >= 300 && status < 400 && headers.location ? new URL(headers.location, url).href : '';
@@ -133,4 +133,4 @@ async function fetchAllowed(raw, { hosts, accept, types, maxBytes, timeout = TIM
   return fail(502, 'read_failed', 'Too many redirects.');
 }
 
-module.exports = { fetchAllowed, isPublic, redirectOf };
+module.exports = { fetchAllowed, redirectOf };

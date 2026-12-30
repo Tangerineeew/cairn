@@ -6,6 +6,9 @@ export const setLocale = (next: string | undefined) => {
 const isChinese = () => locale.toLowerCase().startsWith('zh');
 // Both languages stand at the call site, so neither can be forgotten.
 export const t = (zh: string, en: string) => (isChinese() ? zh : en);
+// For the English side: `1 day`, `2 days`.
+export const many = (value: number, one: string, others = `${one}s`) => `${count(value)} ${value === 1 ? one : others}`;
+export const isRtl = () => document.documentElement.dir === 'rtl';
 
 export const language = () => tag();
 const tag = () => (isChinese() ? 'zh-CN' : locale);
@@ -41,11 +44,22 @@ export function weekdays() {
   return { first, names: Array.from({ length: 7 }, (_, index) => name.format(Date.UTC(2024, 0, first + index))) };
 }
 
-// What people type. Each gives null for what it cannot make out.
+// What a number has between its thousands and before its fraction in the language of the interface.
+function separators() {
+  const parts = new Intl.NumberFormat(tag(), { numberingSystem: 'latn' }).formatToParts(1234567.8);
+  const [group, decimal] = ['group', 'decimal'].map((wanted) => parts.find(({ type }) => type === wanted)!.value);
+  return { group, decimal };
+}
+// What people type. Each gives null for what it cannot make out: `12,50` is no number where the comma is between thousands.
 export const asNumber = (text: string) => {
-  const plain = text.replace(/[,，\s]/g, '');
-  return plain === '' || !Number.isFinite(Number(plain)) ? null : Number(plain);
+  const { group, decimal } = separators();
+  const plain = text.normalize('NFKC').replace(/\s/g, '');
+  const grouped = `\\d{1,3}(?:\\${group}\\d{2,3})*\\${group}\\d{3}`;
+  const [, sign, whole, fraction = ''] = new RegExp(`^([+-]?)(\\d*|${grouped})(?:\\${decimal}(\\d*))?$`).exec(plain) ?? [];
+  return whole || fraction ? Number(`${sign}${whole.replaceAll(group, '')}.${fraction}`) : null;
 };
+// The other way round, as it stands in a field.
+export const typedNumber = (value: number) => String(value).replace('.', separators().decimal);
 
 const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}]/gu, '');
 const DAY = 86_400_000;

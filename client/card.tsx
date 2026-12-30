@@ -72,8 +72,11 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
   const type = bookingType(comparison.type);
   const times = timesText(candidate, type);
   // Of a criterion that reads as a word or two.
-  const textOf = (criterion: Criterion) =>
-    criterion.type === 'bool' ? '' : ['number', 'text'].includes(criterion.type) && criterion.id in candidate.values ? plainValue(criterion, candidate.values[criterion.id]) : null;
+  const textOf = (criterion: Criterion) => {
+    if (criterion.type === 'bool') return '';
+    const short = ['number', 'text'].includes(criterion.type) && criterion.id in candidate.values;
+    return short ? plainValue(criterion, candidate.values[criterion.id]) : null;
+  };
   const facts: { part: string; line: string; label: string; icon: ReactNode; shown: ReactNode; text?: string | null }[] = [
     ...comparison.criteria.map((criterion) => ({
       part: criterion.id,
@@ -134,16 +137,15 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
           <Standing candidate={candidate} members={props.members} rest />
         </div>
         {lists.map(({ line, at: from, facts }) => (
-          <dl key={facts[0].part} className={(line === AUTO ? 'rows' : 'rows beside') + above} style={{ ...letters, '--of': facts.length } as CSSProperties}>
+          <dl
+            key={facts[0].part}
+            className={(line === AUTO ? 'rows' : 'rows beside') + above}
+            style={{ ...letters, '--of': facts.length } as CSSProperties}
+          >
             {facts.map(({ part, icon, label, shown }, index) => {
               const edit = canEdit ? () => onEdit(candidate, part) : undefined;
               return (
-                <div
-                key={part}
-                className={edit && 'mends'}
-                data-half={halves[from + index]}
-                onClick={pressed(edit)}
-              >
+                <div key={part} className={edit && 'mends'} data-half={halves[from + index]} onClick={pressed(edit)}>
                   <dt>
                     {icon}
                     {label}
@@ -314,6 +316,8 @@ type Props = {
   first: boolean;
   last: boolean;
   carried: number;
+  // Held by a pointer: the one under it, or one of the selection that goes along.
+  held?: 'first' | 'along';
   look: Look;
   // The label it was looked for by, for a card that has no such picture.
   lacks?: string;
@@ -323,7 +327,7 @@ type Props = {
 };
 
 export const Card = memo(function Card(all: Props) {
-  const { candidate, props, shape, price, best, reason, picked, first, last, carried, look, lacks, sharp, act } = all;
+  const { candidate, props, shape, price, best, reason, picked, first, last, carried, held, look, lacks, sharp, act } = all;
   const { id, name } = candidate;
   const { members, rates, trip } = props;
   const amount = price && (candidate.values[price.id] as Money | undefined);
@@ -332,7 +336,7 @@ export const Card = memo(function Card(all: Props) {
   const taken = candidate.archived_at && (shape === 'open' || shape === 'head');
   const pickTip = {
     grid: tip(t('选择后可对比或归档', 'Select to compare or archive'), 'Space'),
-    open: tip(picked ? t('移出对比', 'Remove from comparison') : t('加入对比', 'Add to comparison'), 'ArrowUp'),
+    open: tip(picked ? t('移出对比', 'Remove from comparison') : t('加入对比', 'Add to comparison'), picked ? 'Space' : 'ArrowUp'),
     head: tip(t('移出对比', 'Remove from comparison'), 'ArrowDown'),
   }[shape as 'grid' | 'open' | 'head'];
   const cost = amount ? (
@@ -370,6 +374,7 @@ export const Card = memo(function Card(all: Props) {
       className="card"
       data-id={id}
       data-shape={shape}
+      data-held={held}
       data-picked={(picked && shape !== 'head' && shape !== 'tile') || undefined}
       data-taken={(shape === 'tile' && candidate.archived_at) || undefined}
     >

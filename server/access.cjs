@@ -8,12 +8,14 @@ const { one } = require('./store.cjs');
 const NO_ROW = 2147483647;
 
 const refused = (error) => /^RESOURCE_FORBIDDEN/.test(error?.message ?? '');
+// Anything else, such as a host that is too busy, is not an answer.
+const nullIfRefused = (error) => (refused(error) ? null : Promise.reject(error));
 
 // This plugin's own tables are not guarded by TREK, so every request starts here: only a current member gets past.
 async function openTrip(ctx, raw) {
   const id = Number(raw);
   if (!Number.isSafeInteger(id) || id <= 0) fail(400, 'invalid', 'trip');
-  const trip = await ctx.trips.getById(id).catch((error) => (refused(error) ? null : Promise.reject(error)));
+  const trip = await ctx.trips.getById(id).catch(nullIfRefused);
   return trip ?? fail(403, 'no_access', 'Not a member of this trip.');
 }
 
@@ -79,7 +81,7 @@ async function requireEdit(ctx, trip, user) {
 async function roster(ctx, trip) {
   const [members, owner] = await Promise.all([
     ctx.trips.members(trip.id),
-    ctx.users.getById(trip.user_id).catch(() => null),
+    ctx.users.getById(trip.user_id).catch(nullIfRefused),
   ]);
   const people = new Map([owner ?? { id: trip.user_id }, ...members].map((person) => [person.id, person]));
   return [...people.values()].map(({ id, display_name: display, username }) => ({

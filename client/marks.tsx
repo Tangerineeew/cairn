@@ -3,7 +3,7 @@ import { STARS } from '../shared/values.cjs';
 import { TYPE_ICONS } from './criterion-icons';
 import { Dots, Glyph } from './ui';
 import { Site } from './source';
-import { count, t } from './i18n';
+import { count, many, t } from './i18n';
 import type { RatingValue } from './api';
 
 const Row = ({ lit }: { lit: number }) =>
@@ -73,7 +73,8 @@ export function StarInput({ label, value, onChange }: { label: string; value: nu
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         const on = getComputedStyle(event.currentTarget).direction === 'rtl' ? -1 : 1;
         const by = { ArrowUp: 1, ArrowDown: -1, ArrowRight: on, ArrowLeft: -on }[event.key];
-        const to = by ? value + by : { Home: 0, End: STARS, Delete: 0, Backspace: 0 }[event.key] ?? (/^\d$/.test(event.key) ? Number(event.key) : -1);
+        const typed = /^\d$/.test(event.key) ? Number(event.key) : -1;
+        const to = by ? value + by : { Home: 0, End: STARS, Delete: 0, Backspace: 0 }[event.key] ?? typed;
         if (!by && (to < 0 || to > STARS)) return;
         event.preventDefault();
         onChange(Math.max(0, Math.min(STARS, to)));
@@ -85,7 +86,7 @@ export function StarInput({ label, value, onChange }: { label: string; value: nu
 }
 
 // By the share of the full score. Rounded, as 2.4 of 3 comes out just below .8.
-export function toneOf({ score, max }: Pick<RatingValue, 'score' | 'max'>) {
+function toneOf({ score, max }: Pick<RatingValue, 'score' | 'max'>) {
   const share = Math.round((score / max) * 1e6) / 1e6;
   return share >= 0.8 ? 'high' : share >= 0.6 ? 'middle' : 'low';
 }
@@ -97,7 +98,7 @@ export function RatingRing({ value, small, best }: { value: RatingValue; small?:
   const [won, full] = [count(score, 2), count(max, 2)];
   const about = [
     small ? t(`满分 ${full}`, `out of ${full}`) : '',
-    reviews ? t(`${count(reviews)} 条`, `${count(reviews)} reviews`) : '',
+    reviews ? t(`${count(reviews)} 条`, many(reviews, 'review')) : '',
     source && <Site name={source} />,
   ].filter(Boolean);
   return (
@@ -110,7 +111,9 @@ export function RatingRing({ value, small, best }: { value: RatingValue; small?:
         <b data-long={won.length > 3 || undefined}>{won}</b>
         {!small && <small>/{full}</small>}
       </span>
-      {(about.length > 0 || best) && <span className="about">{about.length > 0 ? <Dots text={about} last={best && <> {best}</>} /> : best}</span>}
+      {(about.length > 0 || best) && (
+        <span className="about">{about.length > 0 ? <Dots text={about} last={best && <> {best}</>} /> : best}</span>
+      )}
     </span>
   );
 }

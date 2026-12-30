@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Adding, composing, Icon, Input, Required, Section, Segmented, Select, tip } from './ui';
+import { Adding, composing, Foot, Icon, Input, Required, Section, Segmented, Select, tip } from './ui';
 import { criterionName, CriterionIcon, optionName, said, startingCriteria } from './booking-type';
 import { Another, entered, split, thereAlready, tint, tooLong, tooMany } from './tags';
 import { LayoutField } from './layout-field';
@@ -10,7 +10,7 @@ import { plain, t } from './i18n';
 import { carried, LENGTHS, OPTIONS, RANKED, SELECTABLE } from '../shared/values.cjs';
 import { AUTO, isShared } from '../shared/lines.cjs';
 import type { BookingType } from '../shared/booking-types.cjs';
-import type { Candidate, Comparison, Criterion, CriterionDraft, CriterionType } from './api';
+import type { Candidate, Criterion, CriterionDraft, CriterionType } from './api';
 
 // An option as it reads here; `was` is what the server has it as, once it does.
 type Tag = { key: string; text: string; colour: number; was?: string };
@@ -64,10 +64,11 @@ export function withTyped(rows: Row[], typed: string, type: BookingType) {
 }
 
 // What becomes of a saved criterion: how the server is to have it, which options got another name, and whose content no longer fits.
-function outcome(row: Row, { criteria, candidates }: Pick<Comparison, 'criteria' | 'candidates'>) {
+function outcome(row: Row, criteria: Criterion[], candidates: Candidate[]) {
   const { key: _, id, options, ...rest } = row;
   const saved = criteria.find((one) => one.id === id);
-  const draft = { ...rest, label: rest.label.trim(), options: options.map(({ text }) => text), colors: options.map(({ colour }) => colour) };
+  const colors = options.map(({ colour }) => colour);
+  const draft = { ...rest, label: rest.label.trim(), options: options.map(({ text }) => text), colors };
   if (!saved) return { fields: draft, renamed: [], lost: [] };
   const first = rowOf(saved);
   // A built-in word nobody touched stays in the language it was stored in.
@@ -75,7 +76,9 @@ function outcome(row: Row, { criteria, candidates }: Pick<Comparison, 'criteria'
   const kept = ({ was, text }: Tag) => (was && text === optionName(saved, was) ? was : text);
   draft.options = options.map(kept);
   // As a text, an option keeps the word it was read as.
-  const now = SELECTABLE.includes(row.type) ? options.map((tag) => [tag.was, kept(tag)]) : first.options.map(({ was, text }) => [was, text]);
+  const now = SELECTABLE.includes(row.type)
+    ? options.map((tag) => [tag.was, kept(tag)])
+    : first.options.map(({ was, text }) => [was, text]);
   const renamed = now.filter(([was, text]) => was && was !== text) as [string, string][];
   const names = new Map<unknown, string>(renamed);
   const lost = candidates.filter(({ values }) => {
@@ -86,9 +89,10 @@ function outcome(row: Row, { criteria, candidates }: Pick<Comparison, 'criteria'
 }
 
 // What the server is told: a row that did not change goes as its id alone, so an edit somebody else made to it survives, and one that only
-// stands on another line with that. A line that changed goes with all who are on it, so it is as it was seen here.
-export function changesOf(rows: Row[], comparison: Comparison) {
-  const first = rowsOf(comparison.criteria);
+// stands on another line with that. A line that changed goes with all who are on it, so it is as it was seen here. `criteria` are those
+// the form was opened with, so what others added since is not taken for something removed here.
+export function changesOf(rows: Row[], criteria: Criterion[], candidates: Candidate[]) {
+  const first = rowsOf(criteria);
   const before = (row: Row) => first.find(({ id }) => id === row.id);
   const moved = new Set(rows.filter((row) => before(row)?.line !== row.line).map(({ line }) => line));
   return {
@@ -96,7 +100,7 @@ export function changesOf(rows: Row[], comparison: Comparison) {
       const was = before(row);
       const lined = (isShared(row.line) ? moved.has(row.line) : was?.line !== row.line) && { line: row.line };
       if (was && JSON.stringify({ ...row, line: was.line }) === JSON.stringify(was)) return { id: was.id, ...lined };
-      const { fields: { line: _, ...fields }, renamed, lost } = outcome(row, comparison);
+      const { fields: { line: _, ...fields }, renamed, lost } = outcome(row, criteria, candidates);
       return { ...fields, ...lined, ...(renamed.length && { renamed }), ...(lost.length && { clears: lost.map(({ id }) => id) }) };
     }),
     removed: first.filter(({ id }) => !rows.some((row) => row.id === id)).map(({ id }) => id),
@@ -144,11 +148,12 @@ function Options({
     const notes = new Set<string>();
     const left: string[] = [];
     for (const text of texts) {
+      const back = first.find((tag) => plain(tag.text) === plain(text));
       if (taken(text, next)) notes.add(thereAlready(text));
       else if (text.length > LENGTHS.option || next.length >= OPTIONS.max) {
         left.push(text);
         notes.add(next.length >= OPTIONS.max ? tooMany() : tooLong());
-      } else next.push(first.find((tag) => plain(tag.text) === plain(text)) ?? { key: newKey(), text, colour: next.length % OPTIONS.colours });
+      } else next.push(back ?? { key: newKey(), text, colour: next.length % OPTIONS.colours });
     }
     setDraft(left.join(t('，', ', ')));
     setNote([...notes].join(t('；', '; ')));
@@ -276,7 +281,8 @@ const namesOf = (candidates: Candidate[]) =>
     : candidates.map(({ name }) => name).join(t('、', ', '));
 
 export function CriteriaField({
-  comparison,
+  criteria,
+  candidates,
   type: booking,
   rows,
   typed,
@@ -284,7 +290,9 @@ export function CriteriaField({
   onChange,
   onType,
 }: {
-  comparison: Comparison;
+  // As the form was opened with them, and what is filled in by now.
+  criteria: Criterion[];
+  candidates: Candidate[];
   type: BookingType;
   rows: Row[];
   // The name of another one, as far as it is typed.
@@ -296,31 +304,29 @@ export function CriteriaField({
   const [note, setNote] = useState('');
   const [view, setView] = useState<'list' | 'layout'>('list');
   // As long as the same one is moved on, it is from where it began, so the lines it only passes stay as they are.
-  const carried = useRef<{ key: string; from: Row[]; made: Row[] } | null>(null);
+  const moving = useRef<{ key: string; from: Row[]; made: Row[] } | null>(null);
   const move = (key: string, to: number) => {
     if (to < 0 || to >= rows.length) return;
-    const from = carried.current?.key === key && carried.current.made === rows ? carried.current.from : rows;
+    const from = moving.current?.key === key && moving.current.made === rows ? moving.current.from : rows;
     const made = placed(from, key, to);
-    carried.current = { key, from, made };
+    moving.current = { key, from, made };
     onChange(made);
   };
   const { held, list } = useSorting(rows.map(({ key }) => key), move, '.grip');
   useEffect(() => {
-    if (!held) carried.current = null;
+    if (!held) moving.current = null;
   }, [!held]);
   useEffect(() => {
-    if (!Object.keys(problems).length) return;
-    setView('list');
-    window.setTimeout(() => list.ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+    if (Object.keys(problems).length) setView('list');
   }, [problems]);
   async function remove({ key, id, label }: Row) {
-    const filled = id ? comparison.candidates.filter(({ values }) => id in values).length : 0;
+    const filled = id ? candidates.filter(({ values }) => id in values).length : 0;
     const sure =
       !filled ||
       (await window.trek.confirm({
         message: t(
           `删除“${label}”？保存后，${filled} 个候选中已填写的内容也会删除。`,
-          `Delete “${label}”? Once saved, what ${filled} candidates have there goes too.`,
+          `Delete “${label}”? Once saved, what ${filled === 1 ? '1 candidate has' : `${filled} candidates have`} there goes too.`,
         ),
         confirmLabel: t('删除', 'Delete'),
         cancelLabel: t('取消', 'Cancel'),
@@ -355,32 +361,36 @@ export function CriteriaField({
         )
       }
     >
-      {view === 'layout' && rows.length > 0 && <LayoutField {...{ rows, onChange }} candidates={comparison.candidates} />}
+      {view === 'layout' && rows.length > 0 && <LayoutField {...{ rows, onChange, candidates }} />}
       <ul className="criteria" hidden={view === 'layout' && rows.length > 0} {...list}>
         {rows.map((row, index) => {
           const { key, id, label, type, options, better, basis, unit } = row;
           const set = (more: Partial<Row>) => onChange(rows.map((one) => (one === row ? { ...one, ...more } : one)));
-          const saved = comparison.criteria.find((one) => one.id === id);
+          const saved = criteria.find((one) => one.id === id);
           const first = saved && rowOf(saved);
-          const { lost } = outcome(row, comparison);
+          const { lost } = outcome(row, criteria, candidates);
           const name = label || t('未命名', 'Unnamed');
           // As long as it is still so.
           const problem = problems[key] && problemsOf([row])[key];
           const mates = isShared(row.line) ? rows.filter((one) => one !== row && one.line === row.line) : [];
+          const [begins, ends] = [rows[index - 1]?.line !== row.line, rows[index + 1]?.line !== row.line];
           return (
             <li
               key={key}
               data-key={key}
               data-part={id ?? key}
               data-held={held?.key === key ? '' : undefined}
-              data-shared={mates.length ? (rows[index - 1]?.line !== row.line ? 'first' : rows[index + 1]?.line !== row.line ? 'last' : '') : undefined}
+              data-shared={mates.length ? (begins ? 'first' : ends ? 'last' : '') : undefined}
               style={held?.key === key ? { translate: `0 ${held.y}px` } : undefined}
             >
               {mates.length > 0 && (
-                  <span className="hide">
-                    {t(`与${mates.map((one) => `“${one.label}”`).join('')}同一行`, `On a line with ${mates.map((one) => one.label).join(', ')}`)}
-                  </span>
-                )}
+                <span className="hide">
+                  {t(
+                    `与${mates.map((one) => `“${one.label}”`).join('')}同一行`,
+                    `On a line with ${mates.map((one) => one.label).join(', ')}`,
+                  )}
+                </span>
+              )}
               <button
                 type="button"
                 className="grip"
@@ -406,6 +416,7 @@ export function CriteriaField({
                 onChange={(text) => set({ label: text })}
               />
               <Required />
+              <Foot error={problem?.label} />
               <div className="kinds">
                 <Select
                   label={t(`“${name}”的类型`, `Type of “${name}”`)}
@@ -465,11 +476,6 @@ export function CriteriaField({
               >
                 <Icon name="delete" />
               </button>
-              {problem?.label && (
-                <em className="error" role="alert">
-                  {problem.label}
-                </em>
-              )}
               {SELECTABLE.includes(type) && (
                 <Options tags={options} first={first?.options ?? []} onChange={(options) => set({ options })} />
               )}

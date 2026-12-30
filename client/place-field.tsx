@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { composing, Field, Icon, Input, Row, Section, tip, Words } from './ui';
+import { composing, Field, Icon, Input, Section, tip, Words } from './ui';
 import { isLink } from './shared-place';
-import { language, t } from './i18n';
+import { language, t, typedNumber } from './i18n';
 import { inNaver, pointOf } from './maps';
 import { LENGTHS } from '../shared/values.cjs';
 import { post, type FoundPlace } from './api';
@@ -12,6 +12,8 @@ type Search = { places: FoundPlace[]; note: string; naver?: string; address?: st
 
 const CREDITS = { trek: 'Overture Maps Foundation', osm: '© OpenStreetMap contributors', amap: '高德地图' };
 const nameOf = (source: FoundPlace['source']) => ({ trek: 'TREK', osm: 'OpenStreetMap', amap: t('高德地图', '高德地图 Amap') })[source];
+
+const typedPoint = ([lat, lng]: readonly [string, string]) => ({ lat: typedNumber(Number(lat)), lng: typedNumber(Number(lng)) });
 
 // The search and the fields of TREK's own place form, PlaceFormModal.tsx and PlaceFormLocation.tsx in TREK 5.3.1.
 export function PlaceField({
@@ -62,18 +64,23 @@ export function PlaceField({
     if (!text || busy) return;
     const point = pointOf(text);
     if (point) {
-      onChange({ lat: point[0], lng: point[1] });
+      onChange(typedPoint(point));
       setQuery('');
       return say(t('已填入坐标', 'Coordinates filled in'));
     }
-    if (isLink(text)) return say(t('此处按名称或地址搜索，链接请用“从链接解析”。', 'This looks for a name or an address. For a link, use “Fill in from a link”.'));
+    if (isLink(text))
+      return say(t('此处按名称或地址搜索，链接请用“从链接解析”。', 'This looks for a name or an address. For a link, use “Fill in from a link”.'));
     const mine = ++turn.current;
     setBusy(true);
     try {
       const asked = { comparison_id: comparisonId, query: text, lang: language() };
       const { places, naver } = await post<{ places: FoundPlace[]; naver: boolean }>('search', trip, asked);
       if (mine !== turn.current) return;
-      say(places.length ? '' : t(`未找到“${text}”。可以换用当地语言的名称，或在下方手动填写纬度和经度。`, `Nothing found for “${text}”. Try its local name, or enter latitude and longitude below.`), places, naver ? text : undefined);
+      const none = t(
+        `未找到“${text}”。可以换用当地语言的名称，或在下方手动填写纬度和经度。`,
+        `Nothing found for “${text}”. Try its local name, or enter latitude and longitude below.`,
+      );
+      say(places.length ? '' : none, places, naver ? text : undefined);
     } catch (error) {
       if (mine === turn.current) say((error as Error).message, [], /[\uac00-\ud7af]/.test(text) ? text : undefined);
     } finally {
@@ -83,12 +90,13 @@ export function PlaceField({
   function pick(place: FoundPlace) {
     const kept = onPick(place);
     setQuery('');
-    const note = t(`已填入“${place.name}”的位置`, `Filled in where “${place.name}” is`) + (place.source === 'trek' ? '' : ` · ${CREDITS[place.source]}`);
-    setFound({ note, places: [], address: kept ? place.address : undefined });
+    const note = t(`已填入“${place.name}”的位置`, `Filled in where “${place.name}” is`);
+    const credit = place.source === 'trek' ? '' : ` · ${CREDITS[place.source]}`;
+    setFound({ note: note + credit, places: [], address: kept ? place.address : undefined });
     button.current!.focus();
   }
   const half = (name: 'lat' | 'lng', label: string, example: string) => (
-    <Field label={label}>
+    <Field label={label} error={problems[name]}>
       <Input
         autoComplete="off"
         placeholder={example}
@@ -100,7 +108,7 @@ export function PlaceField({
           const point = pointOf(event.clipboardData.getData('text'));
           if (!point) return;
           event.preventDefault();
-          onChange({ lat: point[0], lng: point[1] });
+          onChange(typedPoint(point));
         }}
       />
     </Field>
@@ -143,7 +151,11 @@ export function PlaceField({
       </div>
       <div className="outcome" role="status">
         {busy ? <span className="sub">{t('正在搜索…', 'Searching…')}</span> : found?.note && <span className="sub">{found.note}</span>}
-        {waiting && <span className="sub">{t('还缺坐标。请搜索，再从结果中选择。', 'Coordinates are missing. Search, then choose from what is found.')}</span>}
+        {waiting && (
+          <span className="sub">
+            {t('还缺坐标。请搜索，再从结果中选择。', 'Coordinates are missing. Search, then choose from what is found.')}
+          </span>
+        )}
         {waiting && (
           <button type="button" className="link" onClick={() => void search()}>
             {t(`搜索“${query}”`, `Search for “${query}”`)}
@@ -171,7 +183,9 @@ export function PlaceField({
                 <button type="button" onClick={() => pick(place)}>
                   <span>
                     <b>{place.name}</b>
-                    <span className="sub">{[place.local, place.address].filter(Boolean).join(' · ') || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`}</span>
+                    <span className="sub">
+                      {[place.local, place.address].filter(Boolean).join(' · ') || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`}
+                    </span>
                   </span>
                   <span className="chip">{nameOf(place.source)}</span>
                 </button>
@@ -192,19 +206,39 @@ export function PlaceField({
       <Field
         label={t('地址', 'Address')}
         part="address"
-        hint={unplaced && !waiting ? t('尚无坐标，加入行程后不会显示在地图上。可以搜索后选择，或填写纬度和经度。', 'No coordinates yet, so the place would not show on the map. Pick it from the search, or enter latitude and longitude.') : undefined}
+        hint={
+          unplaced && !waiting
+            ? t(
+                '尚无坐标，加入行程后不会显示在地图上。可以搜索后选择，或填写纬度和经度。',
+                'No coordinates yet, so the place would not show on the map. Pick it from the search, or enter latitude and longitude.',
+              )
+            : undefined
+        }
       >
         <Words max={LENGTHS.address} value={fields.address} onChange={(value) => onChange({ address: value })} />
       </Field>
-      <Row part="coordinates" className="halves" error={problems.lat ?? problems.lng}>
-        {half('lat', t('纬度', 'Latitude'), '43.1')}
-        {half('lng', t('经度', 'Longitude'), '141.4')}
-      </Row>
+      <div className="row halves" data-part="coordinates">
+        {half('lat', t('纬度', 'Latitude'), typedNumber(43.1))}
+        {half('lng', t('经度', 'Longitude'), typedNumber(141.4))}
+      </div>
       <Field label={t('链接', 'Link')} part="website" error={problems.website}>
         <span className="with-button">
-          <Input kind="link" wrong={!!problems.website} placeholder="https://" value={fields.website} onChange={(value) => onChange({ website: value })} onBlur={onLink} />
+          <Input
+            kind="link"
+            wrong={!!problems.website}
+            placeholder="https://"
+            value={fields.website}
+            onChange={(value) => onChange({ website: value })}
+            onBlur={onLink}
+          />
           {link && (
-            <button type="button" className="trek-btn trek-btn--secondary square" aria-label={t('打开链接', 'Open the link')} {...tip(t('打开链接', 'Open the link'))} onClick={() => window.trek.openExternal(link)}>
+            <button
+              type="button"
+              className="trek-btn trek-btn--secondary square"
+              aria-label={t('打开链接', 'Open the link')}
+              {...tip(t('打开链接', 'Open the link'))}
+              onClick={() => window.trek.openExternal(link)}
+            >
               <Icon name="open" />
             </button>
           )}

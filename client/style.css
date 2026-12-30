@@ -234,8 +234,8 @@ button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: co
 .rise { position: absolute; inset: 0; transition: translate 240ms var(--trek-ease-quint), rotate 240ms var(--trek-ease-quint); }
 .face { position: absolute; inset: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; background: var(--card); box-shadow: var(--lift); transition: box-shadow 240ms ease; }
 .card:is([data-shape="open"], [data-shape="stack"]) .face { border-radius: 18px; box-shadow: var(--deep); }
-[data-dragging] .card[style*="z-index: 9"], [data-dragging] .card[style*="z-index: 8"] { pointer-events: none; }
-[data-dragging] .card[style*="z-index: 9"] .face { box-shadow: var(--high); }
+.card[data-held] { pointer-events: none; }
+.card[data-held="first"] .face { box-shadow: var(--high); }
 [data-dragging] .card :is(.pick, .acts) { visibility: hidden; }
 /* The further back in the stack, the darker. */
 .face::after { content: ''; position: absolute; inset: 0; background: black; opacity: calc(var(--shade-of) * var(--deepest)); pointer-events: none; }
@@ -310,7 +310,6 @@ button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: co
 .taken { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 6px 10px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 12px; }
 .card .taken { position: absolute; z-index: 1; inset: 1px 1px auto; border-radius: 15px 15px 0 0; }
 .card[data-shape="open"] .taken { padding-inline: 18px; border-radius: 17px 17px 0 0; }
-.taken .link { color: inherit; text-decoration: underline; }
 
 /* The details come up from the lower edge of the open card, below its name. */
 .card:is([data-shape="open"], [data-shape="stack"]) .info { padding-inline: 20px; }
@@ -375,9 +374,7 @@ button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: co
 .line { display: grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
 .line > [role="cell"] { --reach: 4px; position: relative; min-width: 0; margin-inline: calc(var(--gap) / 2 + 1px); padding: 7px 12px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; opacity: var(--o); transform: translateX(var(--x)); }
 .name { display: flex; align-items: center; gap: 5px; margin-bottom: 1px; color: var(--soft-ink); font-size: 11px; line-height: 1.5; --icon: 13px; }
-.line.more > [role="cell"] { border-top: 1px solid var(--line); }
-/* Scoring stays in reach however many criteria there are. */
-/* One pixel over the edge, as its height is seldom a whole number of them, and the row behind it would show in the rest. */
+/* Scoring stays in reach however many criteria there are. One pixel over the edge, as its height is seldom a whole number of them, and the row behind it would show in the rest. */
 .dock { position: sticky; z-index: 2; bottom: -1px; }
 .dock > [role="cell"] { display: grid; grid-template-rows: auto 1fr auto; gap: 4px; padding-block: 8px 12px; border-radius: 0 0 15px 15px; background: var(--card); box-shadow: 0 -8px 14px -10px color-mix(in oklch, var(--shade) 30%, transparent); }
 .dock .choose { width: 100%; min-height: 34px; margin-top: 2px; }
@@ -402,9 +399,8 @@ button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: co
 .shots button:disabled { cursor: default; }
 .shots .photo { height: auto; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: 12px; }
 .shots button > span { display: block; overflow: hidden; padding: 4px 6px 2px; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.groups section > ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 /* The names take as much more as their longest word needs, on all lines alike. */
-.groups section > ul { display: grid; grid-template-columns: minmax(min-content, 2fr) minmax(0, 3fr) var(--mend, auto); column-gap: 12px; }
+.groups section > ul { display: grid; grid-template-columns: minmax(min-content, 2fr) minmax(0, 3fr) var(--mend, auto); column-gap: 12px; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .groups section > ul > li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 44px; margin-inline-start: 12px; padding: 6px 0; padding-inline-end: 8px; }
 .groups section > ul > li + li { border-top: 1px solid var(--line); }
 .who { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
@@ -414,9 +410,9 @@ button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: co
 .score .who > span, .words .who > span { max-width: none; }
 .value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .value .sub { font-size: 11px; text-wrap: balance; }
-/* Words go below the name, over the whole width. */
 /* A line without a pencil keeps its room, so the values stay under each other. */
 .groups:has(.mend) { --mend: 26px; }
+/* Words go below the name, over the whole width. */
 .groups section > ul > .words { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
 .words > .value { grid-row: 2; }
 .words > .mend { grid-area: 1 / 2 / span 2; }
@@ -596,7 +592,7 @@ dialog header .eyebrow { color: var(--text-secondary); overflow: hidden; letter-
 .required::before { content: '*'; }
 .trek-ui .title:focus-visible, .title:focus-visible { border-color: var(--accent); border-radius: 0; outline: none; }
 .trek-ui .title::placeholder { color: var(--text-secondary); font-weight: 500; }
-dialog .body { flex: 1; min-height: 0; padding-block: 16px 20px; padding-inline-start: var(--side); overflow-y: auto; overscroll-behavior: contain; }
+dialog .body { --ends: 16px 20px; flex: 1; min-height: 0; padding-block: var(--ends); scroll-padding-block: var(--ends); padding-inline-start: var(--side); overflow-y: auto; overscroll-behavior: contain; }
 .body, .parts-of { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; }
 /* As wide as the form leaves it, not as the body does: the bar lies in the margin, and the sections stay in line with the header and the buttons. */
 .body { grid-template-columns: calc(100cqi - 2 * var(--side)); }
@@ -618,7 +614,9 @@ dialog footer { display: flex; flex: none; align-items: center; gap: 8px; paddin
 .trek-ui :is(input, textarea)::placeholder { color: var(--soft-ink); opacity: 1; }
 .is-date { width: var(--date); }
 .is-short { width: var(--short); }
-.is-amount { flex: 1 1 88px; max-width: var(--short); }
+.sum { flex: 1 1 auto; }
+:is(.sum, .is-amount) { max-width: var(--short); }
+.is-amount { flex: 1 1 88px; }
 /* A long amount makes its box wider, and what follows moves to the next line only then. */
 @supports (field-sizing: content) { .is-amount { flex-basis: auto; width: auto; min-width: 88px; field-sizing: content; } }
 .is-time { width: var(--time); }
@@ -682,12 +680,17 @@ dialog footer { display: flex; flex: none; align-items: center; gap: 8px; paddin
 .trek-ui .check:focus-visible { border-radius: 4px; }
 /* One answer in several parts reads as a line. */
 .field > .row { align-items: center; gap: 8px; }
-.field > .row > span:not(.select, .sub) { display: inline-flex; align-items: center; gap: 8px; }
-.field > .row:has(> span:not(.select, .sub)) { column-gap: 20px; }
-.field > .row > .score-of { gap: 6px; color: var(--soft-ink); }
+.field > .row > span:not(.select, .sub) { display: inline-flex; align-items: center; gap: 0 8px; }
+.field > .row:has(> span:not(.select, .sub, .sum)) { column-gap: 20px; }
+.field > .row > .score-of { column-gap: 6px; color: var(--soft-ink); }
 .field > .row:has(> .score-of) > span { white-space: nowrap; }
 .error { display: block; margin-top: 4px; color: var(--bad); font-size: 12px; font-style: normal; }
-.trek-input[aria-invalid="true"], .title[aria-invalid="true"] { border-color: var(--bad); }
+/* What is wrong stands below the field it is about, and is no wider, so the others stay where they are. */
+.row .error { width: 0; min-width: 100%; white-space: normal; }
+:is(.dates, .row > span):has(> .error) { flex-wrap: wrap; }
+.row:has(> * > .error) { align-items: start; }
+.row:has(> * > .error) > :is(.sub, .tick) { display: flex; align-items: center; min-height: var(--control); }
+.trek-ui :is(.trek-input, .title)[aria-invalid="true"] { border-color: var(--bad); }
 /* Every control on a line is as high as the others, whatever the browser puts inside it. */
 .part { --control: calc(38px + var(--wide) * 4); }
 .part :is(input:not(.check), .select > *, .segmented, .stepper) { height: var(--control); }
@@ -734,7 +737,7 @@ textarea.words { min-height: var(--control); resize: none; }
 .criteria > li[data-held] { z-index: 2; box-shadow: var(--high); }
 .criteria > li[data-held]::before { content: none; }
 .criteria > li > :is(.choices, .error, .losing) { grid-column: 2 / -2; padding-inline: 9px; }
-.criteria > li > .error { margin: 0 0 4px; }
+.criteria > li > .error { grid-row: 2; margin: 0 0 4px; }
 .grip { display: grid; flex: none; place-items: center; width: 28px; height: 34px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--soft-ink); cursor: grab; touch-action: none; }
 .icon-grip { stroke-width: 2.6; }
 [data-held] .grip { cursor: grabbing; }
@@ -841,6 +844,7 @@ textarea.words { min-height: var(--control); resize: none; }
   .ticks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* There, what does not fit beside the others on one line has a line of its own. */
   .props .beside { --gap: 12px; align-items: end; }
+  .props :is(.line-of, .beside):has(.error) { align-items: start; }
   .props .beside > * { flex: 1 1 calc(var(--share)); min-width: fit-content; }
   .beside:has(> * > :not(.tick, i)) > div > .tick { margin-top: 0; }
   .beside .words { width: 0; min-width: 100%; }
@@ -848,6 +852,7 @@ textarea.words { min-height: var(--control); resize: none; }
   .beside > div > i::before { content: attr(data-text); }
   .criteria { grid-template-columns: auto minmax(0, 1fr) auto; }
   .criteria .kinds { display: flex; flex-wrap: wrap; grid-row: 2; grid-column: 2 / -1; }
+  .criteria > li > .error + .kinds { grid-row: 3; }
   .criteria > li:not(.adding) > .choices { grid-column: 2 / -1; }
 }
 .with-button { display: flex; gap: 8px; }
@@ -858,7 +863,8 @@ textarea.words { min-height: var(--control); resize: none; }
 .drawer { --bar: 40px; position: relative; z-index: 3; flex: none; height: var(--bar); }
 .panel-up { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; background: var(--drawer, var(--raised)); transition: box-shadow 200ms ease; }
 .drawer[data-open] .panel-up { box-shadow: 0 -14px 34px -10px color-mix(in oklch, var(--shade) 26%, transparent); }
-.drawer + footer { position: relative; z-index: 4; }
+.pulls { display: contents; }
+.pulls + footer { position: relative; z-index: 4; }
 .pull { position: relative; display: flex; flex: none; align-items: center; gap: 12px; height: calc(var(--bar) - 1px); padding: 5px var(--side) 0; color: var(--soft-ink); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pull:active { cursor: grabbing; }
 /* What it is pulled by. */
@@ -1004,7 +1010,7 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] .actions .segmented button { padding-inline: 12px; }
 [data-form-factor="phone"] .actions .trek-btn { flex: 1; min-height: 44px; }
 [data-form-factor="phone"] .sort { min-height: 44px; }
-[data-form-factor="phone"] .segmented button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; }
+[data-form-factor="phone"] .segmented button { min-height: 44px; }
 [data-form-factor="phone"] :is(.links, .name, .myscore, .facts-side, .more, .groups) .link { min-height: 44px; }
 [data-form-factor="phone"] .myscore .link { min-width: 44px; }
 /* On the narrowest a name of two words needs more of the line. */
@@ -1021,7 +1027,6 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] .bar { gap: 2px; padding: 0 12px; }
 [data-form-factor="phone"] :is(.tool, .bar .link, .bar .trek-btn, .selection .trek-btn) { min-height: 44px; }
 [data-form-factor="phone"] .tool { padding: 0 8px; font-size: 13px; }
-[data-form-factor="phone"] .tool.back { margin-inline-start: -6px; }
 [data-form-factor="phone"] .notices > div { inset-block-start: 56px; padding: 0 8px; }
 [data-form-factor="phone"] .notice button { min-height: 44px; margin-block: -5px; }
 [data-form-factor="phone"] .basket { --corner: 16px; }
@@ -1042,7 +1047,6 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] :is(.score-side, .dock) .choose { min-height: 44px; }
 /* A finger has 44px for each, and sees a smaller circle in it. */
 [data-form-factor="phone"] :is(.rise > .acts, .shot > .round) { --press: 44px; }
-[data-form-factor="phone"] .taken .link { min-height: 44px; }
 [data-form-factor="phone"] .meta { inset: auto 12px 6px; gap: 0; }
 [data-form-factor="phone"] .meta :is(.link, .tool) { min-height: 44px; font-size: 12px; }
 [data-form-factor="phone"] .meta .acts { gap: 8px; }
@@ -1051,7 +1055,7 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] dialog > form { --side: 16px; }
 [data-form-factor="phone"] dialog header { gap: 12px; padding: 14px 16px 12px; }
 [data-form-factor="phone"] .title { min-height: 44px; margin-block: -6px; padding-block: 8px 6px; }
-[data-form-factor="phone"] dialog .body { padding-block: 12px 16px; }
+[data-form-factor="phone"] dialog .body { --ends: 12px 16px; }
 [data-form-factor="phone"] dialog footer { padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); }
 [data-form-factor="phone"] .drawer { --bar: 48px; --drawer: var(--m-sheetop, var(--bg-secondary)); }
 [data-form-factor="phone"] .pull button { font-size: 14px; }
@@ -1060,7 +1064,8 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] dialog .link { min-height: 44px; }
 /* A form on a phone is laid out by its width, not by what goes in: a line holds one control, or two of the same width. */
 [data-form-factor="phone"] dialog { --short: 100%; --count: 92px; }
-[data-form-factor="phone"] .part :is(.row, .field > .row) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; }
+[data-form-factor="phone"] .part :is(.row, .field > .row) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+[data-form-factor="phone"] .part .row:not(:has(> * > .error)) { align-items: end; }
 [data-form-factor="phone"] .part .row > :is(.dates, .segmented, p, .field:has(> .segmented, > .words), .field:only-child, .source, .stars, .tick) { grid-column: 1 / -1; }
 [data-form-factor="phone"] .part .row > .select:has(+ .segmented) { width: 100%; }
 [data-form-factor="phone"] .field > .row { gap: 8px 12px; }
@@ -1069,12 +1074,14 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] .part .row > .choices { grid-column: 1 / -1; }
 [data-form-factor="phone"] button.chip.hue { border-radius: 18px; font-size: 14px; }
 [data-form-factor="phone"] .check { --box: 22px; --tick: 8px; }
-[data-form-factor="phone"] .field > .row > span:not(.select, .sub) { display: flex; gap: 8px; }
+[data-form-factor="phone"] .field > .row > span:not(.select, .sub) { display: flex; gap: 0 8px; }
 [data-form-factor="phone"] .field > .row > span > .segmented { flex: 1; }
 [data-form-factor="phone"] .source .source-field { flex: 1; }
 [data-form-factor="phone"] .source-field button { display: flex; }
 [data-form-factor="phone"] .source-field .site > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-form-factor="phone"] .is-score { flex: 1; width: 0; padding-inline: 4px; }
+/* It gives way to its words also when these could go below it, as they can with what is wrong. */
+[data-form-factor="phone"] .row > span:has(> .error) > .is-count { flex: 1; width: 0; max-width: var(--count); }
 [data-form-factor="phone"] .is-score::placeholder { font-size: 14px; }
 [data-form-factor="phone"] .part :is(.select, .stepper, .segmented, .is-date, .is-time, .is-amount) { width: 100%; max-width: none; }
 [data-form-factor="phone"] .part .segmented button { padding: 0 8px; }
@@ -1084,14 +1091,15 @@ p.warnings { padding-inline: 14px; }
 [data-form-factor="phone"] .stepper button { position: relative; width: 40px; }
 [data-form-factor="phone"] .stepper button::after { content: ''; position: absolute; inset: -4px -3px; }
 [data-form-factor="phone"] .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-[data-form-factor="phone"] .dates .bounds { grid-column: 1 / -1; margin: -6px 0 0; padding: 0; border: 0; }
+[data-form-factor="phone"] .dates > :is(.error, .bounds) { grid-column: 1 / -1; margin: -6px 0 0; padding: 0; border: 0; }
 [data-form-factor="phone"] .dates[data-ends="1"] { grid-template-columns: minmax(0, 1fr); }
 [data-form-factor="phone"] .dates[data-ends="2"] .field .trek-input { margin: 0; border-radius: 10px; }
 [data-form-factor="phone"] .offers { display: flex; gap: 6px; margin-block: 4px -4px; padding-block: 4px; overflow-x: auto; scrollbar-width: none; }
 [data-form-factor="phone"] .offers .unset { position: relative; flex: none; min-height: 36px; padding-inline: 11px; line-height: 1.4; }
 [data-form-factor="phone"] .offers .unset::after { content: ''; position: absolute; inset: -5px 0; }
-[data-form-factor="phone"] .props .field > .row:has(> .is-amount) { display: flex; flex-wrap: wrap; align-items: center; }
-[data-form-factor="phone"] .props .field > .row > .is-amount { flex: 1; width: auto; }
+[data-form-factor="phone"] .props .field > .row:has(> .sum) { display: flex; flex-wrap: wrap; }
+[data-form-factor="phone"] .props .field > .row:has(> .sum):not(:has(.error)) { align-items: center; }
+[data-form-factor="phone"] .props .field > .row > .sum { flex: 1; }
 [data-form-factor="phone"] .props .field > .row > .select { width: auto; }
 [data-form-factor="phone"] .props .field > .row > .tick { flex-basis: 100%; margin: 0; }
 [data-form-factor="phone"] :is(.tick, .fold > button, .found button) { min-height: 44px; }

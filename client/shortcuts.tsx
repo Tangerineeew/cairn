@@ -1,10 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { composing, Dialog, Icon } from './ui';
-import { t } from './i18n';
+import { composing, Dialog, Icon, keyText, MAC } from './ui';
+import { isRtl, t } from './i18n';
 import manifest from '../trek-plugin.json';
 import type { BoardState } from './use-board';
 
-const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 export const cardButton = (id: string | null) => document.querySelector<HTMLElement>(`[data-id="${id}"] .hit`);
 
 // Letters stay where they are on the keyboard when another alphabet is set.
@@ -43,15 +42,19 @@ export function useShortcuts(
     if (target.closest('input, textarea, select, [contenteditable]')) return;
     const key = keyOf(event);
     const { view, at, picked, row, archived } = board;
+    // A key that is held down does its work once; only the arrows go on.
+    const once = event.repeat && !key.startsWith('Arrow');
     if (event.metaKey || event.ctrlKey) {
       if (!canEdit || key !== 'z' || event.shiftKey || !(MAC ? event.metaKey : event.ctrlKey)) return;
       event.preventDefault();
-      return board.undo();
+      return once ? undefined : board.undo();
     }
     const focused = document.activeElement?.closest<HTMLElement>('.card')?.dataset.id ?? null;
     const laid = view === 'overview' || view === 'archive';
     const cards = view === 'archive' ? archived : view === 'compare' ? picked : row;
-    const current = view === 'details' ? at : (focused ?? (view === 'overview' ? at : null));
+    // The one that was open last, unless it has left the overview since.
+    const last = view === 'overview' && row.includes(at!) ? at : null;
+    const current = view === 'details' ? at : (focused ?? last);
     const index = cards.indexOf(current ?? '');
     const focus = (to: number) =>
       cardButton(cards[Math.max(0, Math.min(cards.length - 1, to))])?.focus({ preventScroll: !laid });
@@ -71,9 +74,10 @@ export function useShortcuts(
     const reading = !!target.closest('.lay, .leaf');
     const does: Record<string, false | (() => void)> = {
       1: board.back,
-      2: () =>
-        (current ?? picked[0] ?? row[0]) &&
-        board.open(current && row.includes(current) ? current : (picked[0] ?? row[0])),
+      2: () => {
+        const id = view === 'archive' ? (picked[0] ?? row[0]) : (current ?? picked[0] ?? row[0]);
+        if (id) board.open(id);
+      },
       3: () => board.compare(current),
       ArrowLeft: () => turn(-forward),
       ArrowRight: () => turn(forward),
@@ -103,7 +107,7 @@ export function useShortcuts(
     const run = does[key];
     if (!run) return;
     event.preventDefault();
-    run();
+    if (!once) run();
   }
   const latest = useRef(press);
   latest.current = press;
@@ -120,7 +124,10 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
     [['2'], t('当前候选的详情', 'Details of the current candidate')],
     [['3'], t('对比选中的候选', 'Compare the selected candidates')],
     [['←', '→'], t('上一个、下一个', 'Previous, next')],
-    [['⇧ ←', '⇧ →'], t('在详情中切换图片；在对比中调整顺序', 'In details, turn the pictures; in a comparison, change the order')],
+    [
+      ['Shift+ArrowLeft', 'Shift+ArrowRight'].map(keyText),
+      t('在详情中切换图片；在对比中调整顺序', 'In details, turn the pictures; in a comparison, change the order'),
+    ],
     [['Enter'], t('查看详情；在详情中返回总览', 'View details; in details, back to overview')],
     [[t('空格', 'Space')], t('选择或取消选择', 'Select or deselect')],
     [['↑'], t('在详情中加入对比', 'In details, add to comparison')],
@@ -132,6 +139,7 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
     [['Esc'], t('取消拖动、取消选择或返回', 'Cancel a drag, clear the selection, or go back')],
     [['?'], t('显示快捷键', 'Show shortcuts')],
   ];
+  const corner = isRtl() ? 'right' : 'left';
   const gestures: [string, string, boolean?][] = phone
     ? [
         [t('点一个候选', 'Tap a candidate'), t('查看详情', 'View details')],
@@ -140,40 +148,27 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
         [t('在详情中左右滑动图片', 'In details, swipe the picture sideways'), t('切换图片', 'Turn the pictures')],
         [t('在详情中点图片', 'In details, tap the picture'), t('放大图片', 'Enlarge it')],
         [t('点后面露出的候选', 'Tap a candidate behind the open one'), t('切换到该候选', 'Switch to that candidate')],
-        [
-          t('在对比中按住图片再左右拖动', 'In a comparison, hold a picture, then drag it sideways'),
-          t('调整顺序', 'Change the order'),
-        ],
+        [t('在对比中按住图片再左右拖动', 'In a comparison, hold a picture, then drag it sideways'), t('调整顺序', 'Change the order')],
         [
           t('在对比中按住图片再拖到底部', 'In a comparison, hold a picture, then drag it to the bottom'),
           t('移出对比', 'Remove from comparison'),
         ],
         [
-          t('按住候选再拖到左下角的废纸篓', 'Hold a candidate, then drag it to the basket in the lower left corner'),
+          t('按住候选再拖到左下角的废纸篓', `Hold a candidate, then drag it to the basket in the lower ${corner} corner`),
           t('归档', 'Archive'),
           true,
         ],
       ]
     : [
-        [
-          t('点击卡片以外的空白处', 'Click beside the cards'),
-          t('返回总览', 'Back to overview'),
-        ],
+        [t('点击卡片以外的空白处', 'Click beside the cards'), t('返回总览', 'Back to overview')],
         [
           t('在详情中左右拖动图片，或用触控板横向滑动', 'In details, drag the picture or swipe sideways'),
           t('上一个、下一个候选', 'Previous, next candidate'),
         ],
         [t('在详情中点击图片', 'In details, click the picture'), t('放大图片', 'Enlarge it')],
         [t('在对比中左右拖动图片', 'In a comparison, drag a picture sideways'), t('调整顺序', 'Change the order')],
-        [
-          t('在对比中将图片拖到底部', 'In a comparison, drag a picture to the bottom'),
-          t('移出对比', 'Remove from comparison'),
-        ],
-        [
-          t('将候选拖到左下角的废纸篓', 'Drag a candidate to the basket in the lower left corner'),
-          t('归档', 'Archive'),
-          true,
-        ],
+        [t('在对比中将图片拖到底部', 'In a comparison, drag a picture to the bottom'), t('移出对比', 'Remove from comparison')],
+        [t('将候选拖到左下角的废纸篓', `Drag a candidate to the basket in the lower ${corner} corner`), t('归档', 'Archive'), true],
       ];
   const list = (lines: { how: ReactNode; does: string; edits?: boolean }[], kind: string) => (
     <dl className={kind}>

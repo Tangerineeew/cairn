@@ -117,17 +117,19 @@ const checkValue = (criterion, value) => CHECKS[criterion.type](value, criterion
 function carried(criterion, value, names = new Map()) {
   const list = [value].flat().map((one) => names.get(one) ?? one);
   if (criterion.type === 'tags') {
-    const kept = list.filter((one) => criterion.options.includes(one));
-    return { value: kept.length ? kept : undefined, whole: kept.length === list.length };
+    // Two may have the same name by now.
+    const all = [...new Set(list)];
+    const kept = all.filter((one) => criterion.options.includes(one));
+    return { value: kept.length ? kept : undefined, whole: kept.length === all.length };
   }
-  const now = checkValue(criterion, criterion.type === 'text' && Array.isArray(value) ? list.join(', ') : list.length === 1 ? list[0] : undefined);
+  const one = list.length === 1 ? list[0] : undefined;
+  const now = checkValue(criterion, criterion.type === 'text' && Array.isArray(value) ? list.join(', ') : one);
   return { value: now, whole: now !== undefined };
 }
 
 module.exports = {
   TYPES,
   SELECTABLE,
-  TAX,
   RANKED,
   STARS,
   MAX_SCORE,

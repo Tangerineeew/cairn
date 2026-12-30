@@ -40,14 +40,15 @@ const withoutAreas = (piece, areas) => {
 };
 
 // Amap answers with something even if nothing fits. So every word has to be in the name or be the area it lies in, and one of them has to
-// be in the name; only a number, as in a street address, may be in the address instead. A name that is part of a longer word counts once
-// it is most of that: `东方明珠` for `东方明珠塔`, but not `西湖` for `西湖音乐喷泉`.
+// be in the name; only a word with a number, as in a street address, may be in the address instead. A name that is part of a longer word
+// counts once it is most of that: `东方明珠` for `东方明珠塔`, but not `西湖` for `西湖音乐喷泉`.
 function answers(query, poi) {
   const areas = areasOf(poi);
   const names = withoutAreas(plain(textOf(poi.name)), areas);
-  const address = /\d/.test(query) ? plain(textOf(poi.address)) : '';
+  const address = plain(textOf(poi.address));
   const isMostOf = (name, word) => word.includes(name) && name.length * 3 >= word.length * 2;
-  const isNamed = (word) => names[0].includes(word) || address.includes(word) || names.some((name) => isMostOf(name, word));
+  const isNamed = (word) =>
+    names[0].includes(word) || names.some((name) => isMostOf(name, word)) || (/\d/.test(word) && address.includes(word));
   const named = (piece) => withoutAreas(piece, areas).some(isNamed);
   const asked = pieces(query);
   return asked.some(named) && asked.every((piece) => named(piece) || areas.includes(piece));

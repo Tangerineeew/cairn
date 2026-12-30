@@ -16,7 +16,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { asNumber, count, dateRange, daysAfter, fullDate, monthName, plain, readDate, readTime, t, weekdays } from './i18n';
+import { asNumber, count, dateRange, daysAfter, fullDate, isRtl, many, monthName, plain, readDate, readTime, t, weekdays } from './i18n';
 import type { Member } from './api';
 
 // Whether TREK shows its phone layout. The controls that differ between the two ask for it here.
@@ -88,7 +88,15 @@ export const Basket = () => (
   </svg>
 );
 
-const CAPS: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Shift: '⇧', Escape: 'Esc' };
+export const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const CAPS: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc' };
+const capOf = (key: string) => {
+  if (key === 'Space') return t('空格', 'Space');
+  if (key === 'Shift') return MAC ? '⇧' : 'Shift';
+  return CAPS[key] ?? key.replace(/^.$/, (letter) => letter.toUpperCase());
+};
+// `Shift+ArrowLeft` as it reads on the keys.
+export const keyText = (keys: string) => keys.split('+').map(capOf).join(' ');
 // What a control does, for the pointer that rests on it, and the key that does the same, as screen readers take it: `Shift+ArrowLeft`.
 export const tip = (text: string, key?: string) => ({ 'data-tip': text, 'aria-keyshortcuts': key });
 // Words that are cut off where they stand. As long as they are not, there is nothing to say.
@@ -145,7 +153,7 @@ export function Tips() {
     const { offsetWidth: wide, offsetHeight: high } = element;
     const { box } = now;
     const left = Math.max(8, Math.min(box.left + (box.width - wide) / 2, window.innerWidth - wide - 8));
-    // Over something as large as a card it stays at its lower edge.
+    // Above it where there is no room below, and never beyond the window.
     const top = box.bottom + 6 + high > window.innerHeight ? Math.max(8, box.top - high - 6) : box.bottom + 6;
     Object.assign(element.style, { left: `${left}px`, top: `${top}px` });
   }, [now]);
@@ -154,12 +162,7 @@ export function Tips() {
       <div ref={ref} popover="manual" className="tip" aria-hidden="true">
         {now.text}
         {now.keys?.split(' ').map((key) => (
-          <kbd key={key}>
-            {key
-              .split('+')
-              .map((part) => (part === 'Space' ? t('空格', 'Space') : (CAPS[part] ?? part.replace(/^.$/, (key) => key.toUpperCase()))))
-              .join(' ')}
-          </kbd>
+          <kbd key={key}>{keyText(key)}</kbd>
         ))}
       </div>
     )
@@ -289,6 +292,7 @@ export function Dialog({
   guard,
   action,
   busy,
+  saving,
   extra,
   aside,
   drawer,
@@ -310,7 +314,9 @@ export function Dialog({
   // Everything entered. Once it differs from what it was first, closing asks.
   guard?: unknown;
   action?: string;
+  // It cannot be saved yet, or what it holds is on its way and changes no more.
   busy?: boolean;
+  saving?: boolean;
   extra?: ReactNode;
   // What else can be done with it, as a button of its own in the other corner. One that `leaves` first asks about what was entered.
   aside?: { label: string; icon: IconName; tone?: 'danger'; leaves?: boolean; run: () => void };
@@ -349,7 +355,8 @@ export function Dialog({
     // A field that has the focus would raise the keyboard of a phone at the first touch of anything else.
     const first = !matchMedia('(pointer: coarse)').matches && dialog.querySelector<HTMLElement>('[data-first]');
     const part = !!at && dialog.querySelector(`[data-part="${at}"]`);
-    const wanted = part && (part.querySelector<HTMLElement>('input:not([hidden]), select, textarea, [role=combobox], [role=slider]') ?? part.querySelector('button'));
+    const fields = 'input:not([hidden]), select, textarea, [role=combobox], [role=slider]';
+    const wanted = part && (part.querySelector<HTMLElement>(fields) ?? part.querySelector('button'));
     if (part) part.scrollIntoView?.({ block: 'center' });
     (wanted || first || dialog).focus({ preventScroll: true });
     // Words that are there are continued, not preceded.
@@ -357,6 +364,20 @@ export function Dialog({
     // Closing hands the focus back to whatever opened it.
     return () => dialog.close();
   }, []);
+  // Whoever saves from a field finds it again if that was refused.
+  useLayoutEffect(() => {
+    if (!saving) return;
+    const last = document.activeElement as HTMLElement | null;
+    return () => last?.focus({ preventScroll: true });
+  }, [saving]);
+  // Goes to a field that keeps the form from being saved, with its name above it and what is said about it below.
+  function show(field: HTMLElement) {
+    // The drawer lies over the form, and one that has the focus already does not close it by getting it.
+    drawer?.close();
+    field.focus({ preventScroll: true });
+    const told = field.closest(':has(> .error)') ?? field;
+    (told.closest('.field') ?? told).scrollIntoView({ block: 'nearest' });
+  }
   // The keyboard of a phone covers the lower half, so whatever is typed into moves above it.
   function reveal({ target }: { target: Element }) {
     if (!matchMedia('(pointer: coarse)').matches || !target.matches('.body :is(input:not([type="date"], [type="time"]), textarea)')) return;
@@ -389,12 +410,18 @@ export function Dialog({
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || saving) return;
           // What a field could not read is not what it holds, so it is not saved around it.
           const unread = ([...event.currentTarget.elements] as HTMLInputElement[]).find((field) => field.validity?.customError);
-          if (!unread) return onSave?.();
-          unread.focus();
-          notify('error', unread.validationMessage);
+          if (unread) {
+            show(unread);
+            return notify('error', unread.validationMessage);
+          }
+          onSave?.();
+          window.setTimeout(() => {
+            const wrong = ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+            if (wrong) show(wrong);
+          });
         }}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || composing(event)) return;
@@ -403,8 +430,8 @@ export function Dialog({
         }}
       >
         <header>
-          <span className="tile-icon">{tile}</span>
-          <div className="grow">
+          <span className="tile-icon" inert={saving}>{tile}</span>
+          <div className="grow" inert={saving}>
             <span className="eyebrow"><Dots text={name || title ? `${does} · ${about}` : about} /></span>
             {name ? (
               <span className="titled">
@@ -441,10 +468,10 @@ export function Dialog({
             <Icon name="close" />
           </button>
         </header>
-        <div className="body" onFocus={() => drawer?.open && drawer.close()}>
+        <div className="body" inert={saving} onFocus={() => drawer?.open && drawer.close()}>
           {children}
         </div>
-        {drawer?.content}
+        {drawer && <div className="pulls" inert={saving}>{drawer.content}</div>}
         <footer>
           {aside && (
             <button
@@ -452,7 +479,7 @@ export function Dialog({
               className={`round ${aside.tone ?? 'quiet'}`}
               aria-label={aside.label}
               {...tip(aside.label)}
-              disabled={busy}
+              disabled={busy || saving}
               onClick={() => (aside.leaves ? void close(aside.run) : aside.run())}
             >
               <Icon name={aside.icon} />
@@ -468,7 +495,7 @@ export function Dialog({
             {action ? t('取消', 'Cancel') : t('关闭', 'Close')}
           </button>
           {action && (
-            <button type="submit" className="trek-btn trek-btn--primary" disabled={busy}>
+            <button type="submit" className="trek-btn trek-btn--primary" disabled={busy || saving}>
               {action}
             </button>
           )}
@@ -496,7 +523,17 @@ export function Section({ icon, title, part, beside, children }: SectionProps) {
 }
 
 // Fields that are seldom needed, behind the words for what they hold.
-export function Fold({ label, holds, open: forced, children }: { label: string; holds: string | ReactNode[]; open?: boolean; children: ReactNode }) {
+export function Fold({
+  label,
+  holds,
+  open: forced,
+  children,
+}: {
+  label: string;
+  holds: string | ReactNode[];
+  open?: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div className="fold">
@@ -582,6 +619,7 @@ export function Hanging({
       const side = Math.max(EDGE, Math.min(ends ? w - box.right : box.left, w - own.offsetWidth - EDGE));
       const high = up ? h - box.top + 4 : box.bottom + 4;
       Object.assign(own.style, {
+        ...{ left: 'auto', right: 'auto', top: 'auto', bottom: 'auto' },
         [ends ? 'right' : 'left']: `${side}px`,
         [up ? 'bottom' : 'top']: `${Math.max(EDGE, Math.min(high, h - own.offsetHeight - EDGE))}px`,
         transformOrigin: `${ends ? '100%' : '0'} ${up ? '100%' : '0'}`,
@@ -724,7 +762,7 @@ const KINDS = {
   count: { inputMode: 'numeric' },
   unit: {},
 } as const;
-export type Kind = keyof typeof KINDS;
+type Kind = keyof typeof KINDS;
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> & {
   kind?: Kind;
   value: string;
@@ -776,7 +814,7 @@ export function Words({ value, onChange, label, max }: { value: string; onChange
 }
 
 type Labelled = { label: string; icon?: ReactNode; required?: boolean; hint?: string; error?: string; part?: string; children: ReactNode };
-const Foot = ({ hint, error }: Pick<Labelled, 'hint' | 'error'>) =>
+export const Foot = ({ hint, error }: Pick<Labelled, 'hint' | 'error'>) =>
   error ? (
     <em className="error" role="alert">
       {error}
@@ -800,7 +838,19 @@ export function Field({ label, icon, required, hint, error, part, children }: La
 }
 
 // A checkbox with its words behind it.
-export const Tick = ({ label, icon, part, checked, onChange }: { label: string; icon?: ReactNode; part?: string; checked: boolean; onChange: (checked: boolean) => void }) => (
+export const Tick = ({
+  label,
+  icon,
+  part,
+  checked,
+  onChange,
+}: {
+  label: string;
+  icon?: ReactNode;
+  part?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) => (
   <label className="tick" data-part={part}>
     <input type="checkbox" className="check" checked={checked} onChange={(event) => onChange(event.target.checked)} />
     <span>
@@ -810,7 +860,7 @@ export const Tick = ({ label, icon, part, checked, onChange }: { label: string; 
   </label>
 );
 
-// Several inputs that make up one answer, under one name.
+// Several inputs that make up one answer, under one name. What is wrong with one of several stands in a span with that one.
 export function Fields({ label, icon, hint, error, part, children }: Labelled) {
   return (
     <div className="field" role="group" aria-label={label} data-part={part}>
@@ -820,16 +870,6 @@ export function Fields({ label, icon, hint, error, part, children }: Labelled) {
       </span>
       <div className="row">{children}</div>
       <Foot hint={hint} error={error} />
-    </div>
-  );
-}
-
-// Fields beside each other. What is wrong with one of them stands below them all, where it has room.
-export function Row({ error, part, className = '', children }: { error?: string; part?: string; className?: string; children: ReactNode }) {
-  return (
-    <div data-part={part}>
-      <div className={`row ${className}`}>{children}</div>
-      <Foot error={error} />
     </div>
   );
 }
@@ -848,7 +888,17 @@ export const Mend = ({ label, run }: { label: string; run: () => void }) => (
 );
 
 // A number of people or rooms: one more, one less, or typed.
-export function Stepper({ label, value, wrong, onChange }: { label: string; value: string; wrong?: boolean; onChange: (value: string) => void }) {
+export function Stepper({
+  label,
+  value,
+  wrong,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  wrong?: boolean;
+  onChange: (value: string) => void;
+}) {
   const now = asNumber(value);
   const step = (by: 1 | -1, name: string, icon: IconName) => (
     <button
@@ -905,17 +955,25 @@ export function useListing<T extends string>({
   options,
   value,
   label,
+  open = true,
   onPick,
 }: {
   options: Option<T>[];
   value?: T;
   label?: string;
+  open?: boolean;
   onPick: (id: T) => void;
 }) {
   const id = useId();
-  const [at, setAt] = useState(() => options.findIndex((option) => option.id === value));
+  // The marked one: the one that is chosen, until another is marked while it is open.
+  const [marked, setAt] = useState<number | null>(null);
+  if (!open && marked !== null) setAt(null);
+  const at = marked ?? options.findIndex((option) => option.id === value);
   const list = useRef<HTMLDivElement>(null);
   const moved = useRef(true);
+  useLayoutEffect(() => {
+    if (!open) moved.current = true;
+  }, [open]);
   useLayoutEffect(() => {
     if (moved.current) list.current?.querySelector(at ? '[data-at]' : ':scope > *')?.scrollIntoView?.({ block: 'nearest' });
     moved.current = false;
@@ -1004,10 +1062,16 @@ export function Listed<T extends string>({
   const found = typed ? matching(among, typed).map((option) => ({ ...option, last: false })) : options;
   if (typed && own && !found.some(({ text }) => plain(text) === plain(typed))) found.push(own(typed));
   const { at, list, keys, drives, setAt, go } = useListing({ options: found, ...rest });
-  // Without a field to type in, a letter leads to the next one that begins with it.
+  // Without a field to type in, Space takes the marked one too, and a letter leads to the next one that begins with it.
   const letter = (event: ReactKeyboardEvent) => {
     keys(event);
     if (event.defaultPrevented || event.key.length > 1 || event.metaKey || event.ctrlKey) return;
+    if (event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (found[at]) rest.onPick(found[at].id);
+      return;
+    }
     const next = [...found.keys()]
       .map((index) => (at + 1 + index) % found.length)
       .find((index) => plain(found[index].text).startsWith(plain(event.key)));
@@ -1090,12 +1154,13 @@ type SelectProps<T extends string> = {
   onChange: (value: T) => void;
   label?: string;
   required?: boolean;
+  wrong?: boolean;
   // For a list too long to look through.
   search?: boolean;
 };
 
 // Looks and works as the lists of TREK do.
-function Picker<T extends string>({ value, options, onChange, label, required, search }: SelectProps<T>) {
+function Picker<T extends string>({ value, options, onChange, label, required, wrong, search }: SelectProps<T>) {
   const phone = useContext(Phone);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -1123,6 +1188,7 @@ function Picker<T extends string>({ value, options, onChange, label, required, s
         className="trek-input"
         aria-label={label}
         aria-required={required}
+        aria-invalid={!!wrong}
         aria-haspopup={phone ? 'dialog' : 'listbox'}
         aria-expanded={open}
         value={value}
@@ -1163,7 +1229,7 @@ function Picker<T extends string>({ value, options, onChange, label, required, s
 // On a phone the system has a list of its own that people know, so only one that needs a search is ours there.
 export function Select<T extends string>(props: Omit<SelectProps<T>, 'options'> & { options: (Option<T> | [T, string])[] }) {
   const options = props.options.map((option) => (Array.isArray(option) ? { id: option[0], text: option[1] } : option));
-  const { value, onChange, label, required, search } = props;
+  const { value, onChange, label, required, wrong, search } = props;
   if (!useContext(Phone) || search) return <Picker {...props} options={options} />;
   return (
     <span className="select">
@@ -1174,6 +1240,7 @@ export function Select<T extends string>(props: Omit<SelectProps<T>, 'options'> 
         data-trek-native
         aria-label={label}
         aria-required={required}
+        aria-invalid={!!wrong}
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
       >
@@ -1200,7 +1267,7 @@ export function Suggest({ options, value, onChange, ...rest }: InputProps & { op
     onChange(text);
     setOpen(false);
   };
-  const { list, keys, drives, setAt } = useListing({ options: found.map((text) => ({ id: text, text })), value, onPick: pick });
+  const { list, keys, drives, setAt } = useListing({ options: found.map((text) => ({ id: text, text })), value, open, onPick: pick });
   const shown = open && found.length > 0;
   return (
     <span className="suggest" ref={box}>
@@ -1268,7 +1335,7 @@ export function Adding({
     setAt(-1);
     onAdd(text);
   };
-  const { list, keys, drives, setAt } = useListing({ options: found, label, onPick: pick });
+  const { list, keys, drives, setAt } = useListing({ options: found, label, open, onPick: pick });
   const shown = !phone && open && found.length > 0;
   return (
     <>
@@ -1435,8 +1502,11 @@ function Calendar({
   // Why some days cannot be chosen.
   bounds?: string;
 }) {
-  const [at, setAt] = useState(value || near);
+  const [wanted, setAt] = useState(value || near);
   const [years, setYears] = useState(false);
+  // Never past the days that can be chosen, where nothing could take the focus.
+  const within = (day: string) => (min && day < min ? min : max && day > max ? max : day);
+  const at = within(wanted);
   const grid = useRef<HTMLDivElement>(null);
   const steered = useRef(false);
   useEffect(() => {
@@ -1457,13 +1527,16 @@ function Calendar({
     const last = daysAfter(monthsAfter(next, 1), -1);
     return last.slice(8) < at.slice(8) ? last : next.slice(0, 8) + at.slice(8);
   };
-  const turn = (by: 1 | -1, label: string, icon: IconName) => (
-    <button type="button" className="round" aria-label={label} onClick={() => setAt(month(years ? by * 12 : by))}>
-      <Icon name={icon} />
-    </button>
-  );
+  const turn = (by: 1 | -1, label: string, icon: IconName) => {
+    const next = within(month(years ? by * 12 : by));
+    return (
+      <button type="button" className="round" aria-label={label} disabled={next.slice(0, 7) === at.slice(0, 7)} onClick={() => setAt(next)}>
+        <Icon name={icon} />
+      </button>
+    );
+  };
   function keys(event: ReactKeyboardEvent) {
-    const forward = document.documentElement.dir === 'rtl' ? -1 : 1;
+    const forward = isRtl() ? -1 : 1;
     const days = { ArrowLeft: -forward, ArrowRight: forward, ArrowUp: -7, ArrowDown: 7 }[event.key];
     const next = days
       ? years
@@ -1472,8 +1545,8 @@ function Calendar({
       : { PageUp: month(years ? -12 : -1), PageDown: month(years ? 12 : 1) }[event.key];
     if (!next) return;
     event.preventDefault();
-    steered.current = true;
-    setAt(next);
+    steered.current = within(next) !== at;
+    setAt(within(next));
   }
   return (
     <div className="calendar">
@@ -1495,6 +1568,7 @@ function Calendar({
                   type="button"
                   key={index}
                   tabIndex={now ? 0 : -1}
+                  disabled={within(one).slice(0, 7) !== one.slice(0, 7)}
                   aria-pressed={now}
                   onClick={() => {
                     steered.current = true;
@@ -1559,7 +1633,7 @@ export const outside = (name: string, day: string, trip: Bounds): Record<string,
     ? { [name]: t(`须在行程日期内（${dateRange(trip.start, trip.end)}）`, `Must be within the trip (${dateRange(trip.start, trip.end)})`) }
     : {};
 
-type End = { label: string; icon?: ReactNode; value: string; wrong?: boolean; onChange: (day: string) => void };
+type End = { label: string; icon?: ReactNode; value: string; wrong?: string; onChange: (day: string) => void };
 
 // One date, or the first and the last of a stay in one calendar. A phone has its own way to choose a date, one at a time.
 export function Dates({
@@ -1607,7 +1681,7 @@ export function Dates({
       {ends.map((end, index) => (
         <Field key={end.label} label={end.label} icon={end.icon}>
           {phone ? (
-            <Input kind="date" min={earliest(index)} max={max} wrong={end.wrong} value={end.value} onChange={(day) => put(index, day)} />
+            <Input kind="date" min={earliest(index)} max={max} wrong={!!end.wrong} value={end.value} onChange={(day) => put(index, day)} />
           ) : (
             <Typed
               kind="date"
@@ -1616,7 +1690,7 @@ export function Dates({
               show={fullDate}
               read={(text) => readDate(text, (index && from.value) || start)}
               problem={t(`无法识别“${end.label}”中的日期`, `The date in “${end.label}” cannot be read`)}
-              wrong={end.wrong}
+              wrong={!!end.wrong}
               open={open === index}
               onOpen={() => setOpen(index)}
               onChange={end.onChange}
@@ -1624,6 +1698,7 @@ export function Dates({
           )}
         </Field>
       ))}
+      <Foot error={from.wrong ?? to?.wrong} />
       {phone && bounds && <p className="sub bounds">{bounds}</p>}
       {open !== null && (
         <Hanging
@@ -1643,7 +1718,7 @@ export function Dates({
             min={earliest(open)}
             max={max}
             bounds={bounds}
-            note={stay > 0 ? t(`${stay} 晚`, stay === 1 ? '1 night' : `${stay} nights`) : undefined}
+            note={stay > 0 ? t(`${stay} 晚`, many(stay, 'night')) : undefined}
             onPick={pick}
             onClear={() => {
               ends[open]!.onChange('');
@@ -1666,7 +1741,7 @@ const clockAfter = (value: string, minutes: number) => {
   return [Math.floor(next / HOUR), next % HOUR].map((part) => String(part).padStart(2, '0')).join(':');
 };
 
-export function Time({ label, value, wrong, onChange }: End) {
+export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { wrong?: boolean }) {
   const phone = useContext(Phone);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);

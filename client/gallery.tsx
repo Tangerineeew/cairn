@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { Dots, Icon, tip } from './ui';
 import { pictureName } from './booking-type';
 import { usePicture } from './pictures';
-import { t } from './i18n';
+import { isRtl, t } from './i18n';
 import type { Candidate, Picture } from './api';
 
 // What a card shows instead of its cover: one of its pictures, or, as '', none that has the label asked for.
@@ -79,7 +79,7 @@ export function Photo({
 }
 
 // The key that leads this way, as the interface is written.
-export const arrowOf = (by: number) => (by < 0 === (document.documentElement.dir !== 'rtl') ? 'ArrowLeft' : 'ArrowRight');
+export const arrowOf = (by: number) => (by < 0 !== isRtl() ? 'ArrowLeft' : 'ArrowRight');
 
 // Lies over the picture: what it shows, a dot for each, and on a computer an arrow on either side.
 export function PictureBar({
@@ -174,7 +174,14 @@ export function Viewer({
   }, [picture]);
   const close = () => onClose(picture?.id ?? '');
   const turn = (by: number, text: string, icon: 'back' | 'next') => (
-    <button type="button" className={`round turn ${icon}`} aria-label={text} {...tip(text, arrowOf(by))} disabled={!pictures[now + by]} onClick={() => go(now + by)}>
+    <button
+      type="button"
+      className={`round turn ${icon}`}
+      aria-label={text}
+      {...tip(text, arrowOf(by))}
+      disabled={!pictures[now + by]}
+      onClick={() => go(now + by)}
+    >
       <Icon name={icon} />
     </button>
   );
@@ -189,7 +196,7 @@ export function Viewer({
       }}
       onClick={(event) => !(event.target as Element).closest('img, button') && close()}
       onKeyDown={(event) => {
-        const forward = document.documentElement.dir === 'rtl' ? -1 : 1;
+        const forward = isRtl() ? -1 : 1;
         const to = { ArrowLeft: now - forward, ArrowRight: now + forward, Home: 0, End: pictures.length - 1 }[event.key];
         if (to === undefined) return;
         event.preventDefault();

@@ -10,7 +10,7 @@ declare function require(file: string): string;
 const logoOf = (id: string) => require(`./logos/${id}.webp`);
 
 // The logo of a platform, or the room of one where the names beside it have theirs.
-export function Logo({ source, room }: { source: string; room?: boolean }) {
+function Logo({ source, room }: { source: string; room?: boolean }) {
   const { id, logo } = platformNamed(source) ?? {};
   if (logo) return <img className="logo" data-plate={logo === 'plate' ? '' : undefined} src={logoOf(id!)} alt="" />;
   return room ? <i className="logo" /> : null;
@@ -49,7 +49,7 @@ export function SourceInput({ label, sources, value, onChange }: SourceProps) {
     setOpen(false);
     if (phone) box.current?.querySelector('button')?.focus();
   };
-  const { list, keys, drives, setAt } = useListing({ options: found, value: chosen, label, onPick: pick });
+  const { list, keys, drives, setAt } = useListing({ options: found, value: chosen, label, open, onPick: pick });
   const shown = open && found.length > 0;
   if (phone)
     return (

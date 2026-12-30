@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Basket, Count, Icon, Menu, Notices, Presence, Segmented, tip } from './ui';
 import { arrowOf, Cover, placeIn, Viewer, type Look } from './gallery';
 import { pictureName } from './booking-type';
@@ -9,7 +9,7 @@ import { BAR, Engine, goesRound, LABEL, NAME, REACH, readsDown, type Rect } from
 import { project, QUICK, RESPONSE, Speed } from './motion';
 import { judge, unarchived } from './derive';
 import { cardButton, useShortcuts } from './shortcuts';
-import { t } from './i18n';
+import { isRtl, many, t } from './i18n';
 import type { Candidate } from './api';
 import type { BoardProps } from './context';
 import type { BoardState } from './use-board';
@@ -37,7 +37,6 @@ const SLACK = 9;
 // About as many as stand side by side; more of them keep to their small pictures.
 const FEW = 4;
 const NO_LOOKS = { of: '', ids: {}, label: '' };
-const isRtl = () => document.documentElement.dir === 'rtl';
 
 export function Board({
   props,
@@ -83,9 +82,7 @@ export function Board({
   const rows = view === 'compare' && readsDown(size.w, size.h, picked.length);
   if (looks.of !== view) setLooks({ ...NO_LOOKS, of: view });
   const named = (id: string | null) => comparison.candidates.find((candidate) => candidate.id === id);
-  const labels = [
-    ...new Set(picked.flatMap((id) => named(id)?.pictures.flatMap(({ label }) => label ?? []) ?? [])),
-  ];
+  const labels = [...new Set(picked.flatMap((id) => named(id)?.pictures.flatMap(({ label }) => label ?? []) ?? []))];
   const label = view === 'compare' && labels.includes(looks.label) ? looks.label : '';
   const lookOf = ({ id, pictures }: Candidate): Look =>
     looks.ids[id] ?? (label ? (pictures.find((picture) => picture.label === label)?.id ?? '') : undefined);
@@ -424,9 +421,7 @@ export function Board({
   }, [view, phone]);
 
   const price = comparison.criteria.find(({ type }) => type === 'money');
-  const compared = comparison.candidates
-    .filter(({ id }) => picked.includes(id))
-    .sort((a, b) => picked.indexOf(a.id) - picked.indexOf(b.id));
+  const compared = useMemo(() => picked.flatMap((id) => named(id) ?? []), [comparison.candidates, picked]);
   const verdicts =
     price && judge(price, view === 'compare' ? { ...comparison, candidates: compared } : comparison, props.rates);
   const behind = (id: string) => {
@@ -494,11 +489,11 @@ export function Board({
           </button>
         </>
       )}
-      {view === 'archive' && 
+      {view === 'archive' && (
         <b>
           {t('归档', 'Archive')} <Count of={archived.length} />
         </b>
-      }
+      )}
     </div>
   );
   const advance = () => (picked.length > 1 ? board.compare() : board.open(picked[0]));
@@ -561,7 +556,8 @@ export function Board({
               look={lookOf(candidate)}
               lacks={label}
               sharp={view === 'details' || picked.length <= FEW}
-              carried={drag?.ids.includes(id) && press.current?.id === id ? drag.ids.length : 0}
+              carried={drag?.ids[0] === id ? drag.ids.length : 0}
+              held={drag?.ids.includes(id) ? (drag.ids[0] === id ? 'first' : 'along') : undefined}
               act={act.current}
             />
           );
@@ -594,10 +590,7 @@ export function Board({
           <div className="nothing">
             <h2>{t('归档中没有候选', 'The archive is empty')}</h2>
             <p className="sub">
-              {t(
-                '归档的候选会保留在这里，可随时恢复。',
-                'Archived candidates stay here and can be restored at any time.',
-              )}
+              {t('归档的候选会保留在这里，可随时恢复。', 'Archived candidates stay here and can be restored at any time.')}
             </p>
           </div>
         )}
@@ -614,10 +607,7 @@ export function Board({
             style={{ '--of': Math.min(picked.length, 4) } as CSSProperties}
             onClick={advance}
           >
-            <Thumbs
-              of={picked.map((id) => named(id)!)}
-              trip={props.trip}
-            />
+            <Thumbs of={picked.map((id) => named(id)!)} trip={props.trip} />
           </button>
           <span className="grow" role="status">
             <span className={phone ? 'hide' : undefined}>{t(`已选 ${picked.length} 个`, `${picked.length} selected`)}</span>
@@ -662,7 +652,7 @@ export function Board({
           type="button"
           className="basket"
           data-over={drag?.over || undefined}
-          aria-label={t(`打开归档，${archived.length} 个候选`, `Open the archive, ${archived.length} candidates`)}
+          aria-label={t(`打开归档，${archived.length} 个候选`, `Open the archive, ${many(archived.length, 'candidate')}`)}
           {...tip(t('打开归档', 'Open the archive'), 's')}
           onClick={board.browse}
         >
@@ -751,7 +741,7 @@ const CompareButton = ({ count, onClick }: { count: number; onClick: () => void 
   <button
     type="button"
     className="trek-btn trek-btn--primary"
-    aria-label={t(`对比 ${count} 个候选`, `Compare ${count} candidates`)}
+    aria-label={t(`对比 ${count} 个候选`, `Compare ${many(count, 'candidate')}`)}
     {...tip(t('对比选中的候选', 'Compare the selected ones'), '3')}
     onClick={onClick}
   >

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Dates, Dialog, Field, notify, outside, Row, Section, Segmented, Select, Stepper, Time, useTask } from './ui';
+import { Dates, Dialog, Field, notify, outside, Section, Segmented, Select, Stepper, Time, useTask } from './ui';
 import { changesOf, CriteriaField, problemsOf, rowsOf, withTyped } from './criteria-field';
 import { plainValue } from './values';
-import { asNumber, daysSince, date, t } from './i18n';
+import { asNumber, daysSince, date, many, t } from './i18n';
 import {
   get,
   post,
@@ -16,10 +16,20 @@ import {
   type Money,
   type TripState,
 } from './api';
-import { LENGTHS, websiteOf } from '../shared/values.cjs';
+import { LENGTHS, websiteOf, whole } from '../shared/values.cjs';
 import { bookingTimes, bookingType, datesFit, partsOf, type BookingType } from '../shared/booking-types.cjs';
 import { undecided } from './derive';
-import { criterionName, said, startingCriteria, stayClocks, timesLabel, timesText, TypeIcon, TypeMenu, usualCategory } from './booking-type';
+import {
+  criterionName,
+  said,
+  startingCriteria,
+  stayClocks,
+  timesLabel,
+  timesText,
+  TypeIcon,
+  TypeMenu,
+  usualCategory,
+} from './booking-type';
 import { usePicture } from './pictures';
 
 type Base = { trip: string; onClose: () => void };
@@ -28,7 +38,7 @@ export function ComparisonDialog({
   trip,
   state,
   type: picked,
-  comparison,
+  comparison: live,
   at,
   onClose,
   onSaved,
@@ -42,14 +52,15 @@ export function ComparisonDialog({
   onSaved: (id: string) => Promise<void>;
   onDeleted?: () => Promise<void>;
 }) {
+  // What was opened, which is what a change is told from.
+  const [comparison] = useState(live);
   const [type, setType] = useState(() => picked ?? bookingType(comparison!.type));
   const [title, setTitle] = useState(comparison?.title ?? '');
   const [from, setFrom] = useState(comparison?.date_from ?? '');
   const [to, setTo] = useState(comparison?.date_to ?? '');
   const [guests, setGuests] = useState(String(comparison ? (comparison.guests ?? '') : state.members.length));
   const [rooms, setRooms] = useState(String(comparison ? (comparison.rooms ?? '') : 1));
-  const [first] = useState(() => rowsOf(comparison?.criteria ?? []));
-  const [rows, setRows] = useState(first);
+  const [rows, setRows] = useState(() => rowsOf(comparison?.criteria ?? []));
   const [typed, setTyped] = useState('');
   const { busy, run } = useTask();
   const asks = (name: BookingType['asks'][number]) => type.asks.includes(name);
@@ -65,8 +76,7 @@ export function ComparisonDialog({
         ? t('退房日须晚于入住日', 'Must be after check-in')
         : t('不能早于开始日期', 'Cannot be before the start');
     for (const [name, value] of Object.entries({ guests, rooms }))
-      if (value.trim() && !(Number(value) >= 1 && Number(value) <= 99 && Number.isInteger(Number(value))))
-        found[name] = t('请填写 1 到 99', 'From 1 to 99');
+      if (value.trim() && whole(asNumber(value), 1, 99) === undefined) found[name] = t('请填写 1 到 99', 'From 1 to 99');
     const bad = problemsOf(rows);
     setProblems(found);
     setWrong(bad);
@@ -83,13 +93,15 @@ export function ComparisonDialog({
         guests: asNumber(guests),
         rooms: asNumber(rooms),
       };
-      const { id } = await post<{ id: string }>(
-        'save-comparison',
-        trip,
-        comparison
-          ? { id: comparison.id, ...fields, ...changesOf(withTyped(rows, typed, type), comparison) }
-          : { ...fields, criteria: startingCriteria(type) },
-      );
+      // What was not touched here goes as it is by now.
+      const kept = (Object.keys(fields) as (keyof ComparisonFields)[]).filter((name) => fields[name] === comparison?.[name]);
+      const change = comparison && {
+        id: comparison.id,
+        ...fields,
+        ...Object.fromEntries(kept.map((name) => [name, live![name]])),
+        ...changesOf(withTyped(rows, typed, type), comparison.criteria, live!.candidates),
+      };
+      const { id } = await post<{ id: string }>('save-comparison', trip, change ?? { ...fields, criteria: startingCriteria(type) });
       await onSaved(id);
       onClose();
     });
@@ -97,8 +109,8 @@ export function ComparisonDialog({
     run(async () => {
       const sure = await window.trek.confirm({
         message: t(
-          `删除“${comparison!.title}”及其全部候选？已加入行程的内容不受影响。`,
-          `Delete “${comparison!.title}” and all its candidates? Anything already in the trip stays.`,
+          `删除“${comparison!.title}”及其全部候选和分数？此操作无法恢复。已加入行程的内容不受影响。`,
+          `Delete “${comparison!.title}” with all its candidates and scores? This cannot be undone. Anything already in the trip stays.`,
         ),
         confirmLabel: t('删除', 'Delete'),
         cancelLabel: t('取消', 'Cancel'),
@@ -117,15 +129,15 @@ export function ComparisonDialog({
   ] as const;
   const dropped = lost.filter(([name, value]) => value && !asks(name)).map(([, , name]) => name);
   const count = (label: string, name: 'guests' | 'rooms', value: string, set: (value: string) => void) => (
-    <Field label={label}>
+    <Field label={label} error={problems[name]}>
       <Stepper label={label} wrong={!!problems[name]} value={value} onChange={set} />
     </Field>
   );
-  const start = { label: type.stay ? t('入住', 'Check-in') : t('日期', 'Date'), value: from, wrong: !!problems.from, onChange: setFrom };
+  const start = { label: type.stay ? t('入住', 'Check-in') : t('日期', 'Date'), value: from, wrong: problems.from, onChange: setFrom };
   const end = {
     label: type.stay ? t('退房', 'Check-out') : t('结束日期', 'End date'),
     value: to,
-    wrong: !!problems.to,
+    wrong: problems.to,
     onChange: setTo,
   };
   return (
@@ -145,7 +157,7 @@ export function ComparisonDialog({
         first: true,
       }}
       guard={[type.id, title, from, to, guests, rooms, rows, typed]}
-      busy={busy}
+      saving={busy}
       aside={comparison && { label: t('删除对比', 'Delete comparison'), icon: 'delete', tone: 'danger', run: remove }}
       action={comparison ? t('保存', 'Save') : t('新建', 'Create')}
       onSave={save}
@@ -162,13 +174,22 @@ export function ComparisonDialog({
         icon="calendar"
         title={asks('guests') ? t('日期和人数', 'Dates and guests') : t('日期', 'Dates')}
       >
-        <Row error={problems.from ?? problems.to ?? problems.guests ?? problems.rooms}>
+        <div className="row">
           <Dates key={type.id} trip={state.trip} nights={type.stay} ends={asks('date_to') ? [start, end] : [start]} />
           {asks('guests') && count(t('人数', 'Guests'), 'guests', guests, setGuests)}
           {asks('rooms') && count(t('房间数', 'Rooms'), 'rooms', rooms, setRooms)}
-        </Row>
+        </div>
       </Section>
-      {comparison && <CriteriaField {...{ comparison, type, rows, typed }} problems={wrong} onChange={setRows} onType={setTyped} />}
+      {comparison && (
+        <CriteriaField
+          {...{ type, rows, typed }}
+          criteria={comparison.criteria}
+          candidates={live!.candidates}
+          problems={wrong}
+          onChange={setRows}
+          onType={setTyped}
+        />
+      )}
     </Dialog>
   );
 }
@@ -246,7 +267,7 @@ export function SelectDialog({
       (oldest
         ? t(
             `价格记录于 ${oldest} 天前，请先到原网页核对。`,
-            `The price was recorded ${oldest} days ago. Check it on the site first.`,
+            `The price was recorded ${many(oldest, 'day')} ago. Check it on the site first.`,
           )
         : t(
             '价格和空房可能变化，预订前请到原网页核对。',
@@ -262,7 +283,7 @@ export function SelectDialog({
     others.length > 0 &&
       t(
         `${others.join(and)} 已在行程中，不会自动移除。`,
-        `${others.join(and)} is already in the trip and stays there.`,
+        `${others.join(and)} ${others.length > 1 ? 'are already in the trip and stay' : 'is already in the trip and stays'} there.`,
       ),
   ].filter(Boolean) as string[];
 
@@ -283,7 +304,7 @@ export function SelectDialog({
     check() &&
     run(async () => {
       try {
-        const { already } = await post<{ already: boolean }>('select', trip, {
+        const { already, kept } = await post<{ already: boolean; kept?: boolean }>('select', trip, {
           candidate_id: candidate.id,
           start_day_id: Number(start) || null,
           end_day_id: Number(end) || null,
@@ -292,12 +313,17 @@ export function SelectDialog({
           ...Object.fromEntries(Object.entries(clocks).map(([name, value]) => [name, value || null])),
           notes: notes.trim() || null,
         });
-        notify(
-          'success',
-          already
-            ? t('该候选已在行程中，未重复添加。', 'It was already in the trip. Nothing was added twice.')
-            : t(`${candidate.name} 已加入行程`, `${candidate.name} was added to the trip`),
-        );
+        const added = t(`${candidate.name} 已加入行程`, `${candidate.name} was added to the trip`);
+        if (kept)
+          notify(
+            'error',
+            t(
+              `${added}。行程里另有这个地点的安排，可能是原来的日期，请到 TREK 中核对。`,
+              `${added}. The trip has something else for this place, perhaps on the dates it had before. Please check it in TREK.`,
+            ),
+          );
+        else if (already) notify('success', t('该候选已在行程中，未重复添加。', 'It was already in the trip. Nothing was added twice.'));
+        else notify('success', added);
         onClose();
       } finally {
         await onSaved();
@@ -316,7 +342,8 @@ export function SelectDialog({
       tile={face ? <img src={face} alt="" /> : <TypeIcon type={type} />}
       tint={type.color}
       guard={choices ? [category, book, start, end, notes, clocks] : undefined}
-      busy={busy || !days}
+      busy={!days}
+      saving={busy}
       action={candidate.in_trip === 'partial' ? t('继续加入', 'Finish adding') : t('加入行程', 'Add to trip')}
       onSave={add}
       onClose={onClose}
@@ -331,24 +358,24 @@ export function SelectDialog({
       <Section icon="calendar" title={stay ? t('住宿日期', 'Stay') : t('日期和内容', 'Day and booking')}>
         {stay ? (
           <>
-            <Row error={problems.start ?? problems.end}>
-              <Field required label={t('入住', 'Check-in')}>
-                <Select required value={start} onChange={setStart} options={dayOptions(t('请选择', 'Choose'))} />
+            <div className="row">
+              <Field required label={t('入住', 'Check-in')} error={problems.start}>
+                <Select required wrong={!!problems.start} value={start} onChange={setStart} options={dayOptions(t('请选择', 'Choose'))} />
               </Field>
-              <Field required label={t('退房', 'Check-out')}>
-                <Select required value={end} onChange={setEnd} options={dayOptions(t('请选择', 'Choose'))} />
+              <Field required label={t('退房', 'Check-out')} error={problems.end}>
+                <Select required wrong={!!problems.end} value={end} onChange={setEnd} options={dayOptions(t('请选择', 'Choose'))} />
               </Field>
-            </Row>
-            <Row>
+            </div>
+            <div className="row">
               {stayClocks().map(([name, label]) => (
                 <Field key={name} label={label}>
                   <Time label={label} value={clocks[name]} onChange={(value) => setClocks({ ...clocks, [name]: value })} />
                 </Field>
               ))}
-            </Row>
+            </div>
           </>
         ) : (
-          <Row>
+          <div className="row">
             <Field label={t('安排在哪一天', 'Put it on')}>
               <Select value={start} onChange={setStart} options={dayOptions(t('暂不安排', 'No day yet'))} />
             </Field>
@@ -366,7 +393,7 @@ export function SelectDialog({
                 />
               </div>
             )}
-          </Row>
+          </div>
         )}
         <p className="sub">
           {!stay &&

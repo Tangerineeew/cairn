@@ -292,13 +292,6 @@ function partsOf(moment) {
 }
 const momentOf = (date, time) => [date, time].filter(Boolean).join('T') || null;
 
-// As TREK has it: with a time on both sides the end comes later, otherwise only the dates count.
-function momentsFit(start, end) {
-  const [from, to] = [partsOf(start), partsOf(end)];
-  if (!start || !end || !from.date !== !to.date) return true;
-  return from.time && to.time ? end > start : !from.date || to.date >= from.date;
-}
-
 const DAY_MS = 86_400_000;
 // The start and end a candidate would be booked for. What it leaves open comes from its comparison; `day` is the date of the trip day
 // it is put on, which the end moves along with.
@@ -309,8 +302,16 @@ function bookingTimes(candidate, comparison, day = null) {
   let end = to.date ?? (from.date ? null : comparison.date_to);
   if (end && day && planned)
     end = new Date(Date.parse(end) + Date.parse(day) - Date.parse(planned)).toISOString().slice(0, 10);
-  if ((!end && to.time) || (end && end < start)) end = start;
+  if ((!end && to.time) || (end && !planned && end < start)) end = start;
   return { reservation_time: momentOf(start, from.time), reservation_end_time: momentOf(end, to.time) };
+}
+
+// Whether that ends after it starts, as TREK has it: with a time on both sides the end comes later, otherwise only the dates count.
+function momentsFit(candidate, comparison, day) {
+  const { reservation_time: start, reservation_end_time: end } = bookingTimes(candidate, comparison, day);
+  const [from, to] = [partsOf(start), partsOf(end)];
+  if (!start || !end || !from.date !== !to.date) return true;
+  return from.time && to.time ? end > start : !from.date || to.date >= from.date;
 }
 
 module.exports = {

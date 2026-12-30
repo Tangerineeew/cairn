@@ -70,7 +70,14 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
         const verdict = verdicts.get(candidate.id);
         if (value !== undefined)
           return (
-            <ShownValue {...{ criterion, value, verdict, part }} base={rates.base} stay={type.stay} view={basis} guests={comparison.guests} small />
+            <ShownValue
+              {...{ criterion, value, verdict, part }}
+              base={rates.base}
+              stay={type.stay}
+              view={basis}
+              guests={comparison.guests}
+              small
+            />
           );
         return unset(candidate, criterion.id);
       };
@@ -88,7 +95,12 @@ export const CompareTable = memo(function CompareTable({ shown, props }: { shown
     key: string,
     label: string,
     cell: (candidate: Candidate) => ReactNode,
-    { edit, icon, kind = '', filled }: { edit?: () => void; icon?: ReactNode; kind?: string; filled?: (candidate: Candidate) => boolean } = {},
+    {
+      edit,
+      icon,
+      kind = '',
+      filled,
+    }: { edit?: () => void; icon?: ReactNode; kind?: string; filled?: (candidate: Candidate) => boolean } = {},
   ) => (
     <div role="row" key={key} className={`line ${kind}`}>
       <span role="rowheader" className="hide">
@@ -97,31 +109,31 @@ export const CompareTable = memo(function CompareTable({ shown, props }: { shown
       {shown.map((candidate, index) => {
         const mend = mends(candidate, key, label, !!filled?.(candidate));
         return (
-        <div role="cell" key={candidate.id} className={mend.edit && 'mends'} style={column(candidate)} onClick={pressed(mend.edit)}>
-          {edit ? (
-            <button
-              type="button"
-              className="link name"
-              // Once per row is enough for the keyboard and for screen readers.
-              tabIndex={index ? -1 : undefined}
-              aria-hidden={index ? true : undefined}
-              {...tip(t('编辑比较项', 'Edit criterion'))}
-              onClick={edit}
-            >
-              {icon}
-              {label}
-            </button>
-          ) : (
-            kind !== 'dock' && (
-              <span className="name" aria-hidden="true">
+          <div role="cell" key={candidate.id} className={mend.edit && 'mends'} style={column(candidate)} onClick={pressed(mend.edit)}>
+            {edit ? (
+              <button
+                type="button"
+                className="link name"
+                // Once per row is enough for the keyboard and for screen readers.
+                tabIndex={index ? -1 : undefined}
+                aria-hidden={index ? true : undefined}
+                {...tip(t('编辑比较项', 'Edit criterion'))}
+                onClick={edit}
+              >
                 {icon}
                 {label}
-              </span>
-            )
-          )}
-          {cell(candidate)}
-          {mend.pencil}
-        </div>
+              </button>
+            ) : (
+              kind !== 'dock' && (
+                <span className="name" aria-hidden="true">
+                  {icon}
+                  {label}
+                </span>
+              )
+            )}
+            {cell(candidate)}
+            {mend.pencil}
+          </div>
         );
       })}
     </div>
@@ -179,7 +191,7 @@ export const CompareTable = memo(function CompareTable({ shown, props }: { shown
 });
 
 // Where there is no room side by side, one criterion after another, and under each every candidate has a line of its own.
-export const CompareRows = memo(function CompareRows({
+export function CompareRows({
   shown,
   props,
   act,
@@ -194,10 +206,9 @@ export const CompareRows = memo(function CompareRows({
   lookOf: (candidate: Candidate) => Look;
 }) {
   const { members, trip, canEdit, onSettings, comparison, basis, onBasis } = props;
-  const { lead, criteria, texts, more, cell, mends } = useCriteria({ shown, props });
+  const { price, lead, criteria, texts, more, cell, mends } = useCriteria({ shown, props });
   // The toolbar of a phone has no room for the switch.
   const phone = useContext(Phone);
-  const price = criteria.find(({ type }) => type === 'money');
   const who = (candidate: Candidate) => (
     <span className="who">
       <Cover trip={trip} candidate={candidate} />
@@ -206,8 +217,9 @@ export const CompareRows = memo(function CompareRows({
   );
   const line = (candidate: Candidate, part: string, label: string, value: ReactNode, filled: boolean, words: boolean) => {
     const mend = mends(candidate, part, label, filled);
+    const kinds = [words && filled && 'words', mend.edit && 'mends'].filter(Boolean).join(' ');
     return (
-      <li key={candidate.id} className={[words && filled && 'words', mend.edit && 'mends'].filter(Boolean).join(' ')} onClick={pressed(mend.edit)}>
+      <li key={candidate.id} className={kinds} onClick={pressed(mend.edit)}>
         {who(candidate)}
         <div className="value">{value}</div>
         {mend.pencil}
@@ -313,4 +325,4 @@ export const CompareRows = memo(function CompareRows({
       )}
     </div>
   );
-});
+}

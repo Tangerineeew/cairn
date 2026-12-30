@@ -7,7 +7,7 @@ import { upload, usePicture, type Upload } from './pictures';
 import { post, Refusal, type Candidate, type Comparison } from './api';
 import { bookingType, keptLabel } from '../shared/booking-types.cjs';
 import { PICTURE } from '../shared/values.cjs';
-import { t } from './i18n';
+import { many, t } from './i18n';
 
 type Tile = {
   key: string;
@@ -59,7 +59,13 @@ export function usePictures(trip: string, candidate: Candidate | null) {
         unusable += 1;
       }
     if (unusable && !read)
-      notify('error', t(`${unusable} 张图片无法打开，已跳过。`, `${unusable} could not be opened and was left out.`));
+      notify(
+        'error',
+        t(
+          `${unusable} 张图片无法打开，已跳过。`,
+          `${many(unusable, 'picture')} could not be opened and ${unusable === 1 ? 'was' : 'were'} left out.`,
+        ),
+      );
   }
 
   async function send(candidateId: string, only?: string) {
@@ -116,8 +122,8 @@ export function usePictures(trip: string, candidate: Candidate | null) {
     // Whether a person has put any here.
     chosen: () => latest.current.some(({ read }) => !read),
     reading: tiles.some(({ state }) => state === 'reading'),
-    // What makes them differ from what was there first.
-    entered: tiles.map(({ key, label }) => [key, label]),
+    // Whether they differ from what the server has.
+    changed: JSON.stringify(tiles.map(({ id, label }) => ({ id, label }))) !== JSON.stringify(stored.current),
   };
 }
 type Pictures = ReturnType<typeof usePictures>;
@@ -133,7 +139,17 @@ function Thumb({ trip, tile }: { trip: string; tile: Tile }) {
 
 const OWN = '\n';
 // A list where the type has labels of its own; otherwise whatever is typed, with the ones already in use to take again.
-function Labels({ value, names, listed, onChange }: { value: string; names: string[]; listed: boolean; onChange: (label: string) => void }) {
+function Labels({
+  value,
+  names,
+  listed,
+  onChange,
+}: {
+  value: string;
+  names: string[];
+  listed: boolean;
+  onChange: (label: string) => void;
+}) {
   const [typed, setTyped] = useState<string | null>(null);
   // Chosen from the list, and not yet left again.
   const [own, setOwn] = useState(false);
@@ -194,12 +210,11 @@ export function PictureField({
   const { held, list } = useSorting(tiles.map(({ key }) => key), move, 'img');
   const file = useRef<HTMLInputElement>(null);
   const usual = bookingType(comparison.type).pictures.map(([, english]) => english);
-  const names = [
-    ...new Set([
-      ...usual,
-      ...comparison.candidates.flatMap((candidate) => candidate.pictures.flatMap((one) => one.label ?? [])),
-      ...tiles.flatMap((tile) => tile.label || []),
-    ]),
+  const listed = usual.length > 0;
+  const used = comparison.candidates.flatMap((candidate) => candidate.pictures.flatMap((one) => one.label ?? []));
+  // A list has to hold what is chosen in it; where the label is typed, it is not one of those to take.
+  const namesFor = (own: Tile) => [
+    ...new Set([...usual, ...used, ...tiles.filter((tile) => listed || tile !== own).flatMap((tile) => tile.label || [])]),
   ];
   return (
     <Section icon="picture" title={t('图片', 'Pictures')} part="pictures">
@@ -246,7 +261,7 @@ export function PictureField({
                   </button>
                 )}
               </div>
-              <Labels value={tile.label} names={names} listed={usual.length > 0} onChange={(text) => label(key, text)} />
+              <Labels value={tile.label} names={namesFor(tile)} listed={listed} onChange={(text) => label(key, text)} />
             </li>
           );
         })}
