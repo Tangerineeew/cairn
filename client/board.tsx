@@ -1,0 +1,761 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Basket, Count, Icon, Menu, Notices, Presence, Segmented, tip } from './ui';
+import { arrowOf, Cover, placeIn, Viewer, type Look } from './gallery';
+import { pictureName } from './booking-type';
+import { BasisSwitch } from './values';
+import { Card, type Act, type Shape } from './card';
+import { CompareRows, CompareTable } from './compare';
+import { BAR, Engine, goesRound, LABEL, NAME, REACH, readsDown, type Rect } from './engine';
+import { project, QUICK, RESPONSE, Speed } from './motion';
+import { judge, unarchived } from './derive';
+import { cardButton, useShortcuts } from './shortcuts';
+import { t } from './i18n';
+import type { Candidate } from './api';
+import type { BoardProps } from './context';
+import type { BoardState } from './use-board';
+
+type Press = {
+  id: string;
+  pointer: number;
+  touch: boolean;
+  x: number;
+  y: number;
+  // On the picture of the open one, which has others beside it.
+  slides: boolean;
+  phase: 'wait' | 'lift' | 'turn' | 'slide';
+  // How far the stack was turned when it was taken hold of.
+  from: number;
+  speed: Speed;
+  timer: number;
+};
+
+const inside = ({ x, y, w, h }: Rect, px: number, py: number) => px >= x && px <= x + w && py >= y && py <= y + h;
+// The cards move to their places once, the first time there are any to see.
+let arrived = false;
+// How far a finger may slip and still be tapping.
+const SLACK = 9;
+// About as many as stand side by side; more of them keep to their small pictures.
+const FEW = 4;
+const NO_LOOKS = { of: '', ids: {}, label: '' };
+const isRtl = () => document.documentElement.dir === 'rtl';
+
+export function Board({
+  props,
+  board,
+  phone,
+  intro,
+  empty,
+  onHelp,
+}: {
+  props: BoardProps;
+  board: BoardState;
+  phone: boolean;
+  intro: ReactNode;
+  empty: ReactNode;
+  onHelp: () => void;
+}) {
+  const { comparison, canEdit } = props;
+  const { view, at, picked, row, archived, active, latest } = board;
+  const root = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
+  const extent = useRef<HTMLDivElement>(null);
+  const lay = useRef<HTMLDivElement>(null);
+  const kept = useRef<Engine>(null);
+  const engine = (kept.current ??= new Engine());
+  const [size, setSize] = useState({ w: 0, h: 0, area: { x: 0, y: 0, w: 0 } });
+  const [drag, setDrag] = useState<{ ids: string[]; over: boolean } | null>(null);
+  // Which picture each card shows, for as long as this view is open, and the label a comparison looks for in all of them.
+  const [looks, setLooks] = useState<{ of: string; ids: Record<string, string>; label: string }>(NO_LOOKS);
+  const [zoomed, setZoomed] = useState<string | null>(null);
+  const press = useRef<Press | null>(null);
+  const swallow = useRef(false);
+  // Where the empty space around the cards was pressed.
+  const blank = useRef<{ x: number; y: number } | null>(null);
+  const touched = useRef(false);
+  const quick = useRef(false);
+  const pile = useRef<HTMLButtonElement>(null);
+  const basket = useRef<HTMLButtonElement>(null);
+  const known = useRef({ all: '', place: '', view });
+  const rtl = isRtl();
+  // The open one can be archived, unless somebody already has.
+  const files = canEdit && active.some(({ id }) => id === at);
+  const rows = view === 'compare' && readsDown(size.w, size.h, picked.length);
+  if (looks.of !== view) setLooks({ ...NO_LOOKS, of: view });
+  const named = (id: string | null) => comparison.candidates.find((candidate) => candidate.id === id);
+  const labels = [
+    ...new Set(picked.flatMap((id) => named(id)?.pictures.flatMap(({ label }) => label ?? []) ?? [])),
+  ];
+  const label = view === 'compare' && labels.includes(looks.label) ? looks.label : '';
+  const lookOf = ({ id, pictures }: Candidate): Look =>
+    looks.ids[id] ?? (label ? (pictures.find((picture) => picture.label === label)?.id ?? '') : undefined);
+  const look = (id: string, picture: string) => setLooks((old) => ({ ...old, ids: { ...old.ids, [id]: picture } }));
+  // To the picture beside the one that shows, if there is one.
+  const slide = (id: string | null, by: number) => {
+    const candidate = named(id);
+    const next = candidate?.pictures[placeIn(candidate, lookOf(candidate)) + by];
+    if (next) look(candidate!.id, next.id);
+  };
+
+  useLayoutEffect(() => {
+    engine.stage = stage.current;
+    const measure = () => {
+      const { clientWidth: w, clientHeight: h } = root.current!;
+      const outer = stage.current!.getBoundingClientRect();
+      const bar = header.current!.querySelector('.toolbar')!.getBoundingClientRect();
+      const x = isRtl() ? outer.right - bar.right : bar.left - outer.left;
+      const next = { w, h, area: { x, y: header.current!.offsetHeight, w: bar.width } };
+      setSize((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+    };
+    const watch = new ResizeObserver(measure);
+    watch.observe(root.current!);
+    watch.observe(header.current!);
+    measure();
+    return () => watch.disconnect();
+  }, []);
+
+  // Where the selection lies in its pile, which is where a comparison takes it from, and where the basket stands.
+  useLayoutEffect(() => {
+    const outer = stage.current!.getBoundingClientRect();
+    const place = (element: HTMLElement): Rect => {
+      const { left, right, top, width: w, height: h } = element.getBoundingClientRect();
+      return { x: rtl ? outer.right - right : left - outer.left, y: top - outer.top, w, h };
+    };
+    if (pile.current) engine.pile = place(pile.current);
+    if (basket.current) engine.basket = place(basket.current);
+  });
+  useLayoutEffect(() => {
+    if (!size.w) return;
+    const wide = Math.max(0, Math.min(1, (innerWidth - 1280) / 1280));
+    engine.lay = lay.current;
+    // Another window, layout or number of candidates is not a move.
+    const place = JSON.stringify([size, phone, rtl, comparison.id, comparison.candidates.length]);
+    const all = JSON.stringify([place, view, row, archived, picked, view === 'details' && at, !!drag]);
+    if (all === known.current.all) return;
+    engine.change(
+      () => {
+        engine.layout = { ...size, view, phone, rtl, wide, row, archived, compared: picked, at };
+        if (!drag) engine.held = null;
+        if (view === 'overview' || view === 'archive')
+          extent.current!.style.height = `${Math.max(0, engine.extent - size.area.y)}px`;
+        stage.current!.style.setProperty('--leaf', `${engine.leaf - LABEL}px`);
+        root.current!.style.setProperty('--pager', `${engine.pager}px`);
+        if (known.current.view !== view) {
+          stage.current!.scrollLeft = 0;
+          if (view === 'archive') stage.current!.scrollTop = 0;
+          else if (known.current.view === 'archive') stage.current!.scrollTop = engine.saved;
+        }
+      },
+      quick.current ? QUICK : RESPONSE,
+    );
+    quick.current = false;
+    if (known.current.place !== place) {
+      engine.offsets.clear();
+      engine.draw();
+    }
+    known.current = { all, place, view };
+    if (arrived || view !== 'overview' || !row.length) return;
+    arrived = true;
+    engine.arrive();
+  });
+  // The cards of a comparison are as long as what is written on them.
+  useLayoutEffect(() => {
+    if (view !== 'compare') return;
+    const watch = new ResizeObserver(() => engine.change(() => engine.fit()));
+    watch.observe(lay.current!.firstElementChild!);
+    return () => watch.disconnect();
+  }, [view, rows]);
+  // The focus follows the open candidate, and moves on when what had it is gone from this view.
+  useEffect(() => {
+    const focused = document.activeElement!;
+    const held = focused.closest<HTMLElement>('.card')?.dataset.id;
+    const here = { overview: row, details: [at], compare: picked, archive: archived }[view];
+    if (held ? here.includes(held) : focused !== document.body) return;
+    const next =
+      view === 'compare'
+        ? lay.current
+        : view === 'archive'
+          ? root.current!.querySelector<HTMLElement>('.bar button')
+          : cardButton(at);
+    next?.focus({ preventScroll: true });
+  }, [view, at, row.length]);
+
+  const act = useRef<Act>(null!);
+  act.current ??= {
+    register: (id, element) => void (element ? engine.elements.set(id, element) : engine.elements.delete(id)),
+    open: (id) => latest.current.open(id),
+    leave: (id) => latest.current.leave(id),
+    pick: (id) => latest.current.pick(id),
+    archive: (id) => void latest.current.archive([id]),
+    restore: (id) => void latest.current.restore([id]),
+    remove: (id) => void latest.current.remove(id),
+    explain: (id, reason) => void latest.current.explain(id, reason),
+    look,
+    zoom: setZoomed,
+    move: (id, by) => latest.current.move(id, latest.current.placeOf(id) + by),
+  };
+
+  // From the inline start, as the engine counts.
+  const spot = ({ clientX, clientY }: { clientX: number; clientY: number }) => {
+    const box = stage.current!.getBoundingClientRect();
+    const x = clientX - box.left;
+    return [rtl ? size.w - x : x, clientY - box.top] as const;
+  };
+  function start(event: React.PointerEvent) {
+    touched.current = event.pointerType !== 'mouse';
+    delete root.current!.dataset.keys;
+    swallow.current = false;
+    const target = event.target as Element;
+    const card = target.closest<HTMLElement>('.card');
+    // With words selected or a menu open, a press beside them only puts those away.
+    blank.current = null;
+    // What is written about the compared ones is not beside them.
+    if (view !== 'overview' && !target.closest('.card, [role="cell"], .groups > *') && stage.current!.contains(target)) {
+      const words = getSelection()!;
+      if (words.isCollapsed && !document.querySelector('.menu')) blank.current = { x: event.clientX, y: event.clientY };
+      // The browser keeps them when the press is on something that cannot be selected itself.
+      words.removeAllRanges();
+    }
+    // Only the face of a card is a handle: buttons, fields and the score keep their own touch.
+    if (press.current || !card || !target.closest('.hit, .spots') || event.button || !event.isPrimary) return;
+    if (!canEdit && (view === 'overview' || view === 'archive')) return;
+    // Otherwise the arrow keys would still belong to a score or a field left behind.
+    const id = card.dataset.id!;
+    cardButton(id)?.focus({ preventScroll: true });
+    const [x, y] = spot(event);
+    const held: Press = {
+      id,
+      pointer: event.pointerId,
+      touch: touched.current,
+      x,
+      y,
+      slides:
+        view === 'details' && id === at && !!target.closest('.zoom, .spots') && (named(id)?.pictures.length ?? 0) > 1,
+      phase: 'wait',
+      from: 0,
+      speed: new Speed(),
+      timer: 0,
+    };
+    held.speed.add(event.timeStamp, x, y);
+    press.current = held;
+    // A finger scrolls the page, or turns the stack, until it has rested on a card.
+    if (view === 'details' ? takes(held) : held.touch)
+      held.timer = window.setTimeout(
+        () => press.current === held && held.phase === 'wait' && lift(held, held.x, held.y),
+        350,
+      );
+  }
+  const takes = ({ id }: Press) => view !== 'details' || (files && id === at);
+  function grab(held: Press) {
+    root.current!.setPointerCapture?.(held.pointer);
+    swallow.current = true;
+  }
+  function lift(held: Press, x: number, y: number) {
+    const box = engine.shown().get(held.id)!;
+    const share = (value: number) => Math.max(0.05, Math.min(0.95, value));
+    window.clearTimeout(held.timer);
+    held.phase = 'lift';
+    const ids = [
+      held.id,
+      ...(view === 'overview' && picked.includes(held.id) ? picked.filter((id) => id !== held.id) : []),
+    ];
+    engine.change(() => {
+      engine.held = {
+        ids,
+        px: x,
+        py: y,
+        gx: share((held.x + engine.left - box.x) / box.w),
+        gy: share((held.y + engine.top - box.y) / box.h),
+        slot: view === 'compare' ? picked.indexOf(held.id) : null,
+      };
+    });
+    grab(held);
+    setDrag({ ids, over: false });
+  }
+  function move(event: React.PointerEvent) {
+    const held = press.current;
+    if (!held || held.pointer !== event.pointerId) return;
+    const [x, y] = spot(event);
+    held.speed.add(event.timeStamp, x, y);
+    const [dx, dy] = [x - held.x, y - held.y];
+    // Sideways the mouse turns the stack; towards the basket, which is further down, it takes the open card along.
+    const falls = view === 'details' && !phone && !held.touch && takes(held) && dy > Math.abs(dx) / 2;
+    if (held.phase === 'wait') {
+      if (Math.hypot(dx, dy) < (held.touch ? SLACK : 6)) return;
+      window.clearTimeout(held.timer);
+      if (falls) lift(held, x, y);
+      // Sideways on its picture a finger goes through the pictures; everywhere else, and with a mouse, through the candidates.
+      else if (held.slides && held.touch && Math.abs(dx) > Math.abs(dy)) {
+        held.phase = 'slide';
+        Object.assign(held, { x, y });
+        grab(held);
+      } else if (view !== 'details') {
+        if (!held.touch) lift(held, x, y);
+        else press.current = null;
+      } else if (Math.abs(phone ? dy : dx) < Math.abs(phone ? dx : dy)) press.current = null;
+      else {
+        held.phase = 'turn';
+        // Whatever was crossed to tell the directions apart is not part of the move.
+        Object.assign(held, { x, y, from: engine.turn.d });
+        engine.turnTo(held.from);
+        grab(held);
+      }
+      return;
+    }
+    if (held.phase === 'slide') return strip(held, dx);
+    if (held.phase === 'turn' && falls && dy > 48) lift(held, x, y);
+    if (held.phase === 'turn') return engine.turnTo(held.from - (phone ? dy : dx) / engine.stride);
+    const over = inside(engine.zone, x, y);
+    const slot = view === 'compare' ? engine.slotAt(x) : null;
+    // The others make room where the card would land.
+    if (slot !== engine.held!.slot) engine.change(() => (engine.held!.slot = slot));
+    Object.assign(engine.held!, { px: x, py: y });
+    engine.run();
+    setDrag((old) => (old && old.over !== over ? { ...old, over } : old));
+  }
+  // Takes the pictures of the open one along; past the first and the last they give way a little.
+  function strip({ id }: Press, dx: number | null) {
+    const photo = root.current!.querySelector<HTMLElement>(`[data-id="${id}"] .photo`)!;
+    if (dx === null) delete photo.dataset.sliding;
+    else photo.dataset.sliding = '';
+    const candidate = named(id)!;
+    const next = candidate.pictures[placeIn(candidate, lookOf(candidate)) + ahead(dx ?? 0)];
+    photo.style.setProperty('--slide', `${(dx ?? 0) * (next ? 1 : 0.25) * (rtl ? -1 : 1)}px`);
+    return photo.clientWidth;
+  }
+  function finish(event: React.PointerEvent | null) {
+    const held = press.current;
+    if (!held || (event && held.pointer !== event.pointerId)) return;
+    press.current = null;
+    window.clearTimeout(held.timer);
+    // The browser's own click comes at once or not at all; a later one is a real one.
+    window.setTimeout(() => (swallow.current = false));
+    if (held.phase === 'wait') return;
+    const { x: vx, y: vy } = event ? held.speed.get(event.timeStamp) : { x: 0, y: 0 };
+    if (held.phase === 'slide') {
+      const width = strip(held, null);
+      const dx = event ? spot(event)[0] - held.x + project(vx) : 0;
+      return Math.abs(dx) > width / 3 ? slide(held.id, ahead(dx)) : undefined;
+    }
+    if (held.phase === 'turn') {
+      const steps = engine.release(phone ? vy : vx);
+      return event && steps ? board.step(steps) : undefined;
+    }
+    const [x, y] = event ? spot(event) : [0, 0];
+    // A thrown card lands where it was heading, not where the hand let go of it.
+    const heading = [Math.min(size.w - 20, x + project(vx)), Math.min(size.h - 20, y + project(vy))] as const;
+    const lands = event && (inside(engine.zone, x, y) || inside(engine.zone, ...heading));
+    engine.thrown = { id: held.id, x: vx, y: vy };
+    const { ids, slot } = engine.held!;
+    setDrag(null);
+    if (view === 'compare') return lands ? board.leave(held.id) : event ? board.move(held.id, slot!) : undefined;
+    if (lands) void (view === 'archive' ? board.restore(ids) : board.archive(ids));
+  }
+  function leaveBlank({ clientX, clientY }: React.MouseEvent) {
+    const from = blank.current;
+    blank.current = null;
+    if (!from || Math.hypot(clientX - from.x, clientY - from.y) > SLACK) return;
+    // A reason being written is saved as its field loses the focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    board.back();
+  }
+  useShortcuts(board, {
+    canEdit,
+    rtl,
+    onHelp,
+    edit: (id) => props.onEdit(named(id)!),
+    slide: (by) => slide(at, by),
+    cancel: () => {
+      if (!press.current || press.current.phase === 'wait') return false;
+      finish(null);
+      return true;
+    },
+  });
+
+  useEffect(() => {
+    const element = root.current!;
+    // Said on every move, before the browser starts to scroll while a card is dragged.
+    const claim = (event: TouchEvent) => {
+      if (press.current && press.current.phase !== 'wait' && event.cancelable) event.preventDefault();
+    };
+    const menu = (event: Event) => {
+      if (press.current?.phase === 'lift') finish(null);
+      if (touched.current || swallow.current) event.preventDefault();
+    };
+    const leave = () => finish(null);
+    const key = () => {
+      element.dataset.keys = '';
+      quick.current = true;
+      window.setTimeout(() => (quick.current = false), 50);
+    };
+    element.addEventListener('touchmove', claim, { passive: false });
+    element.addEventListener('contextmenu', menu);
+    addEventListener('blur', leave);
+    addEventListener('keydown', key, true);
+    return () => {
+      element.removeEventListener('touchmove', claim);
+      element.removeEventListener('contextmenu', menu);
+      removeEventListener('blur', leave);
+      removeEventListener('keydown', key, true);
+    };
+  });
+  // Two fingers sideways on a trackpad turn the stack along with them; it settles once they, and their momentum, have stopped.
+  useEffect(() => {
+    if (view !== 'details' || phone) return;
+    const element = root.current!;
+    let idle = 0;
+    const wheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      window.clearTimeout(idle);
+      if (press.current?.phase === 'turn') return;
+      engine.turnTo(engine.turn.d + (event.deltaX * (isRtl() ? -1 : 1)) / engine.stride);
+      idle = window.setTimeout(stop, 90);
+    };
+    const stop = () => {
+      const steps = engine.release(0);
+      if (steps) latest.current.step(steps);
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      window.clearTimeout(idle);
+      element.removeEventListener('wheel', wheel);
+    };
+  }, [view, phone]);
+
+  const price = comparison.criteria.find(({ type }) => type === 'money');
+  const compared = comparison.candidates
+    .filter(({ id }) => picked.includes(id))
+    .sort((a, b) => picked.indexOf(a.id) - picked.indexOf(b.id));
+  const verdicts =
+    price && judge(price, view === 'compare' ? { ...comparison, candidates: compared } : comparison, props.rates);
+  const behind = (id: string) => {
+    const far = Math.abs(row.indexOf(id) - row.indexOf(at!));
+    return Math.min(far, goesRound(row.length) ? row.length - far : far) <= REACH;
+  };
+  const shapeOf = (id: string): Shape => {
+    if (!row.includes(id)) return 'archived';
+    if (view === 'details' && id === at) return 'open';
+    if (view === 'compare' && picked.includes(id)) return rows ? 'tile' : 'head';
+    // The rest keep the shape they have in the overview, so a change of view leaves them alone.
+    return view === 'details' && behind(id) ? 'stack' : 'grid';
+  };
+  const faces: [string, string][] = [
+    ['', t('封面', 'Covers')],
+    ...labels.map((one): [string, string] => [one, pictureName(one)]),
+  ];
+  const face = (next: string) => setLooks({ of: view, ids: {}, label: next });
+  const bar = view !== 'overview' && (
+    <div className="bar">
+      <button
+        type="button"
+        className="round home"
+        aria-label={t('返回总览', 'Back to overview')}
+        {...tip(t('返回总览', 'Back to overview'), '1')}
+        onClick={board.back}
+      >
+        <Icon name="overview" />
+      </button>
+      {view === 'details' && (
+        <>
+          <span className="grow" />
+          {picked.length > 1 && <CompareButton count={picked.length} onClick={() => board.compare()} />}
+        </>
+      )}
+      {view === 'compare' && (
+        <>
+          <span className="grow" />
+          {!phone && <BasisSwitch comparison={comparison} basis={props.basis} onBasis={props.onBasis} />}
+          {!rows && labels.length > 0 && (
+            <Menu
+              label={t('选择要对比的图片', 'Which pictures to compare')}
+              icon="picture"
+              text={label ? pictureName(label) : t('封面', 'Covers')}
+              items={faces.map(([id, text]) => ({
+                label: text,
+                icon: <Icon name={id === label ? 'check' : 'picture'} />,
+                run: () => face(id),
+              }))}
+            />
+          )}
+          {active.length > unarchived(compared).length && (
+            <Menu
+              label={t('添加候选到对比', 'Add a candidate to the comparison')}
+              icon="plus"
+              text={phone ? undefined : t('添加候选到对比', 'Add candidate')}
+              items={active
+                .filter(({ id }) => !picked.includes(id))
+                .map(({ id, name }) => ({ label: name, run: () => board.pick(id) }))}
+            />
+          )}
+          {canEdit && <SettingsButton onClick={() => props.onSettings()} />}
+          <button type="button" className="tool quiet" onClick={board.clear}>
+            {t('清空对比', phone ? 'Clear' : 'Clear comparison')}
+          </button>
+        </>
+      )}
+      {view === 'archive' && 
+        <b>
+          {t('归档', 'Archive')} <Count of={archived.length} />
+        </b>
+      }
+    </div>
+  );
+  const advance = () => (picked.length > 1 ? board.compare() : board.open(picked[0]));
+  const rect = ({ x, y, w, h }: Rect): CSSProperties => ({ insetInlineStart: x, top: y, width: w, height: h });
+  return (
+    <div
+      ref={root}
+      className="board"
+      style={{ '--bar': `${BAR}px`, '--label': `${LABEL}px`, '--name': `${NAME}px` } as CSSProperties}
+      data-view={view}
+      data-rows={rows || undefined}
+      data-dragging={drag ? '' : undefined}
+      data-picked={view === 'overview' && picked.length ? '' : undefined}
+      onPointerDown={start}
+      onPointerMove={move}
+      onPointerUp={finish}
+      onPointerCancel={() => finish(null)}
+      onMouseDown={(event) => {
+        // A drag never selects the text around the cards.
+        if (blank.current || (event.target as Element).closest('.hit')) event.preventDefault();
+      }}
+      onClickCapture={(event) => {
+        if (swallow.current) event.stopPropagation();
+        swallow.current = false;
+      }}
+    >
+      {bar}
+      <div
+        ref={stage}
+        className="stage"
+        onClick={leaveBlank}
+        onScroll={({ currentTarget }) => {
+          if (view === 'overview') engine.saved = currentTarget.scrollTop;
+          // Moving the focus must not scroll what stands still.
+          else if (view !== 'archive') {
+            currentTarget.scrollTop = engine.saved;
+            if (view === 'details') currentTarget.scrollLeft = 0;
+          }
+        }}
+      >
+        <div ref={header} className="intro" inert={view !== 'overview'}>
+          {intro}
+        </div>
+        {view === 'overview' && empty}
+        <div ref={extent} />
+        {comparison.candidates.map((candidate) => {
+          const { id } = candidate;
+          return (
+            <Card
+              key={id}
+              candidate={candidate}
+              props={props}
+              shape={shapeOf(id)}
+              price={price}
+              best={!!verdicts?.get(id)?.best}
+              reason={verdicts?.get(id)?.reasons[0]}
+              picked={picked.includes(id)}
+              first={picked[0] === id}
+              last={picked.at(-1) === id}
+              look={lookOf(candidate)}
+              lacks={label}
+              sharp={view === 'details' || picked.length <= FEW}
+              carried={drag?.ids.includes(id) && press.current?.id === id ? drag.ids.length : 0}
+              act={act.current}
+            />
+          );
+        })}
+        {view === 'compare' && (
+          <div ref={lay} className="lay" tabIndex={0} role="region" aria-label={t('对比', 'Comparison')}>
+            {rows ? (
+              <CompareRows
+                shown={compared}
+                props={props}
+                act={act.current}
+                lookOf={lookOf}
+                faces={
+                  labels.length > 0 && (
+                    <Segmented
+                      label={t('选择要对比的图片', 'Which pictures to compare')}
+                      options={faces}
+                      value={label}
+                      onChange={face}
+                    />
+                  )
+                }
+              />
+            ) : (
+              <CompareTable shown={compared} props={props} />
+            )}
+          </div>
+        )}
+        {view === 'archive' && !archived.length && (
+          <div className="nothing">
+            <h2>{t('归档中没有候选', 'The archive is empty')}</h2>
+            <p className="sub">
+              {t(
+                '归档的候选会保留在这里，可随时恢复。',
+                'Archived candidates stay here and can be restored at any time.',
+              )}
+            </p>
+          </div>
+        )}
+      </div>
+      {view === 'details' && <Pager board={board} />}
+      {view === 'overview' && picked.length > 0 && (
+        <div className="selection" role="group" aria-label={t('已选候选的操作', 'Actions for the selection')}>
+          <button
+            ref={pile}
+            type="button"
+            className="pile"
+            aria-hidden="true"
+            tabIndex={-1}
+            style={{ '--of': Math.min(picked.length, 4) } as CSSProperties}
+            onClick={advance}
+          >
+            <Thumbs
+              of={picked.map((id) => named(id)!)}
+              trip={props.trip}
+            />
+          </button>
+          <span className="grow" role="status">
+            <span className={phone ? 'hide' : undefined}>{t(`已选 ${picked.length} 个`, `${picked.length} selected`)}</span>
+          </span>
+          {picked.length < row.length && !phone && (
+            <button type="button" className="tool" onClick={board.pickAll}>
+              {t('全选', 'Select all')}
+            </button>
+          )}
+          <button type="button" className="tool quiet" onClick={board.clear}>
+            {phone ? t('取消', 'Clear') : t('取消选择', 'Clear selection')}
+          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className={phone ? 'round file' : 'tool file'}
+              aria-label={t('归档', 'Archive')}
+              {...tip(t('归档', 'Archive'), 'a')}
+              onClick={() => void board.archive(picked)}
+            >
+              <Icon name="archive" />
+              {!phone && t('归档', 'Archive')}
+            </button>
+          )}
+          {picked.length > 1 ? (
+            <CompareButton count={picked.length} onClick={advance} />
+          ) : (
+            <button
+              type="button"
+              className="trek-btn trek-btn--primary"
+              {...tip(t('查看详情', 'View details'), '2')}
+              onClick={advance}
+            >
+              {t('查看详情', 'View details')}
+            </button>
+          )}
+        </div>
+      )}
+      {(view === 'overview' || view === 'details') && comparison.candidates.length > 0 && (
+        <button
+          ref={basket}
+          type="button"
+          className="basket"
+          data-over={drag?.over || undefined}
+          aria-label={t(`打开归档，${archived.length} 个候选`, `Open the archive, ${archived.length} candidates`)}
+          {...tip(t('打开归档', 'Open the archive'), 's')}
+          onClick={board.browse}
+        >
+          {drag && <span className="hint">{t('归档', 'Archive')}</span>}
+          <span className="bin" data-full={archived.length ? '' : undefined}>
+            <Basket />
+            {archived.length > 0 && <b>{archived.length}</b>}
+          </span>
+        </button>
+      )}
+      {drag && (view === 'archive' || view === 'compare') && (
+        <div className="zone" data-over={drag.over || undefined} style={rect(engine.zone)}>
+          <span>{view === 'archive' ? t('恢复', 'Restore') : t('移出对比', 'Remove from comparison')}</span>
+        </div>
+      )}
+      <Notices />
+      <Presence>
+        {named(zoomed) && (
+          <Viewer
+            trip={props.trip}
+            candidate={named(zoomed)!}
+            first={lookOf(named(zoomed)!)}
+            onClose={(picture) => {
+              if (picture) look(zoomed!, picture);
+              setZoomed(null);
+            }}
+          />
+        )}
+      </Presence>
+    </div>
+  );
+}
+
+// The first few of them, one behind the other.
+function Thumbs({ of, trip }: { of: Candidate[]; trip: string }) {
+  return of
+    .slice(0, 4)
+    .map((candidate, index) => (
+      <Cover key={candidate.id} trip={trip} candidate={candidate} style={{ '--index': index } as CSSProperties} />
+    ));
+}
+
+// Pulled towards the start of a line, the next picture comes in.
+const ahead = (dx: number) => -Math.sign(dx);
+
+// Which of the candidates is open, between the buttons for the ones beside it.
+function Pager({ board }: { board: BoardState }) {
+  const { at, row } = board;
+  const place = row.indexOf(at!);
+  const turn = (label: string, by: number, icon: 'back' | 'next') => (
+    <button
+      type="button"
+      className="round"
+      aria-label={label}
+      {...tip(label, arrowOf(by))}
+      disabled={!goesRound(row.length) && !row[place + by]}
+      onClick={() => board.step(by)}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+  return (
+    <div className="pager">
+      {turn(t('上一个候选', 'Previous candidate'), -1, 'back')}
+      <span className="at sub" role="status">
+        {place + 1} / {row.length}
+      </span>
+      {turn(t('下一个候选', 'Next candidate'), 1, 'next')}
+    </div>
+  );
+}
+
+export const SettingsButton = ({ onClick }: { onClick: () => void }) => (
+  <button
+    type="button"
+    className="round"
+    aria-label={t('编辑对比', 'Edit comparison')}
+    {...tip(t('编辑对比', 'Edit comparison'))}
+    onClick={onClick}
+  >
+    <Icon name="settings" />
+  </button>
+);
+
+const CompareButton = ({ count, onClick }: { count: number; onClick: () => void }) => (
+  <button
+    type="button"
+    className="trek-btn trek-btn--primary"
+    aria-label={t(`对比 ${count} 个候选`, `Compare ${count} candidates`)}
+    {...tip(t('对比选中的候选', 'Compare the selected ones'), '3')}
+    onClick={onClick}
+  >
+    {t('对比', 'Compare')}
+    <Count of={count} />
+  </button>
+);

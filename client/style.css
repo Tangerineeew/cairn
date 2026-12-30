@@ -1,0 +1,1198 @@
+/* The layout, sizes and motion follow Fieldnotes and Trip Fieldnotes, so the three read as one family. */
+:root { --good: #15803d; --good-soft: #dcfce7; --bad: #b91c1c; --bad-soft: #fef2f2; --warn: #92400e; --warn-soft: #fffbeb; --keep: #1d4ed8; --keep-soft: var(--info-soft); --fair: #ae8700; --star: #b98300; --lit: #f5b82e;
+  --ink: var(--text-primary); --soft-ink: var(--text-muted); --line: var(--border-primary); --quiet: var(--bg-tertiary);
+  --shade: var(--text-primary); --scrim: color-mix(in oklch, var(--text-primary) 32%, transparent); --raised: var(--bg-primary); --tab: var(--bg-primary);
+  /* 0px on windows up to 1280px wide, 1px from 2560px. */
+  --wide: clamp(0px, (100vw - 1280px) / 1280, 1px); --small: calc(12px + var(--wide) * 1.5); --tool: calc(34px + var(--wide) * 6);
+  --page: var(--bg-primary); --card: var(--bg-card); --edge: var(--line); --deepest: .34;
+  --deep: 0 24px 50px -18px color-mix(in oklch, var(--shade) 46%, transparent), 0 2px 8px -2px color-mix(in oklch, var(--shade) 20%, transparent); --lift: 0 4px 14px -6px color-mix(in oklch, var(--shade) 24%, transparent); --high: 0 16px 36px -8px color-mix(in oklch, var(--shade) 30%, transparent); }
+[data-theme="dark"] { --good: #4ade80; --good-soft: rgba(34, 197, 94, .15); --bad: #f87171; --bad-soft: rgba(239, 68, 68, .15); --warn: #fbbf24; --warn-soft: rgba(245, 158, 11, .15); --keep: #93c5fd; --fair: #facc15; --star: #fbbf24; --lit: #fbbf24;
+  --card: var(--raised); --edge: color-mix(in oklch, var(--text-primary) 18%, var(--bg-primary)); --deepest: .5; --shade: black; --scrim: rgba(0, 0, 0, .48); --raised: color-mix(in oklch, var(--text-primary) 6%, var(--bg-primary)); --tab: color-mix(in oklch, var(--text-primary) 16%, var(--bg-secondary)); }
+[data-form-factor="phone"] { --ink: var(--m-ink, var(--text-primary)); --soft-ink: var(--m-muted, var(--text-muted)); --page: var(--m-bg, var(--bg-primary)); --quiet: var(--m-ic, var(--bg-tertiary)); --tool: 44px; }
+
+* { box-sizing: border-box; }
+/* Whatever scrolls has the same thin bar, without a track. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--text-primary) 24%, transparent) transparent; }
+/* TREK's kit sizes the body from the page; without this the board has no height of its own to fill. */
+:root[data-fill], #root { height: 100%; }
+body { font-size: calc(13px + var(--wide) * 2); line-height: 1.5; color: var(--ink); -webkit-tap-highlight-color: transparent; }
+h1, h2, p, dl, dd, ul { margin: 0; }
+button { font: inherit; color: inherit; }
+b { font-weight: 600; font-variant-numeric: tabular-nums; }
+:is(.page, .intro) { --side: 24px; padding: 28px var(--side) 14px; }
+.page { height: 100%; overflow: hidden auto; }
+/* In the middle of the window, not of what a scroll bar leaves of it: the bar lies in the margin. */
+:is(.page, .intro) > * { --room: calc(100vw - 2 * var(--side)); --own: min(var(--room), 1112px + var(--wide) * 480); width: var(--own); margin-inline-start: calc((var(--room) - var(--own)) / 2); }
+.grow { flex: 1; min-width: 0; }
+.sub { color: var(--soft-ink); font-size: var(--small); }
+.hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* As in Fieldnotes. Beside words they are smaller, and where they stand for something larger. */
+.icon { width: var(--icon, 17px); height: var(--icon, 17px); flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.icon-more { fill: currentColor; stroke: none; }
+:is(.link, .unset, .fold, .select, .typed, summary, .mend, .kind, .options, .calendar .tool) { --icon: 15px; }
+:is(.tile-icon, .stack, .bin) { --icon: 22px; }
+/* Sentences are Chinese or English and read in their own direction, on the side where the interface has them. */
+[dir="rtl"] :is(.trek-ui, dialog) :is(span, b, strong, p, dd, h1, h2, h3, button, a, summary, .sub, [role="cell"]) { unicode-bidi: plaintext; }
+[dir="rtl"] :is(.trek-ui, dialog) :is(span:not(.at), strong, p, dd, h1, h2, h3, .sub, .name, .link, [role="cell"]) { text-align: right; }
+[dir="rtl"] .trek-ui :is(.start, .nothing) :is(p, h2, strong) { text-align: center; }
+[dir="rtl"] :is(.icon-back, .icon-next, .icon-open) { transform: scaleX(-1); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* TREK's kit squares off whatever has the focus; these keep their own corners. */
+.trek-ui :is(.round, .tool, .segmented button):focus-visible { border-radius: 9px; }
+.trek-ui .trek-btn:focus-visible { border-radius: 12px; }
+.trek-ui .basket:focus-visible { border-radius: 50%; }
+.trek-ui .types button:focus-visible { border-radius: 16px; }
+/* A field shows it by its border, as TREK's own do; the kit's frame is for buttons. */
+.trek-ui .trek-input:focus-visible { border-color: var(--accent); border-radius: 10px; outline: none; }
+.trek-ui :is(.menu > button, .days button, .months button, .grip, .stepper button, .found button):focus-visible { border-radius: 7px; }
+.trek-ui .kind:focus-visible { border-radius: 14px; }
+.trek-ui .spots button:focus-visible { border-radius: 99px; }
+.trek-ui .slide input:focus-visible { border-radius: 99px; }
+
+.hero { display: flex; align-items: flex-start; gap: 12px; }
+.hero > div { min-width: 0; }
+.symbol { display: grid; flex: none; place-content: center; justify-items: center; gap: 3px; width: 34px; height: 34px; margin-top: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-secondary); color: var(--accent); }
+.symbol i { width: 6px; height: 2px; border-radius: 99px; background: currentColor; opacity: .48; }
+.symbol i:nth-child(2) { width: 10px; opacity: .72; }
+.symbol i:nth-child(3) { width: 14px; opacity: 1; }
+.eyebrow { display: block; color: var(--soft-ink); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; overflow-wrap: anywhere; }
+h1 { font-size: calc(26px + var(--wide) * 4); font-weight: 700; line-height: 1.25; letter-spacing: -.02em; }
+.hero p { margin-top: 5px; color: var(--soft-ink); text-wrap: pretty; }
+
+.link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--soft-ink); font-size: var(--small); text-align: start; cursor: pointer; }
+.round { display: inline-grid; place-items: center; width: var(--tool); height: var(--tool); flex: none; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--text-secondary); cursor: pointer; transition: background-color 150ms ease; }
+.round:active, .round[aria-expanded="true"] { background: var(--bg-hover); }
+.trek-btn { gap: 6px; white-space: nowrap; }
+.count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding-inline: 5px; border-radius: 99px; background: color-mix(in oklch, currentColor 16%, transparent); font-size: 11px; line-height: 1; }
+.trek-btn:disabled { opacity: .45; cursor: default; }
+.chip { display: inline-block; padding: 2px 8px; border-radius: 99px; background: color-mix(in oklch, var(--text-primary) 8%, transparent); font-size: 11px; font-weight: 500; }
+.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+/* The tags of a note in Fieldnotes, in its colours. */
+:root { --chip-0: oklch(.62 .2 300); --chip-1: oklch(.65 .2 350); --chip-2: oklch(.66 .15 160); --chip-3: oklch(.75 .15 90); --chip-4: oklch(.68 .17 50); --chip-5: oklch(.63 .15 245); --chip-6: oklch(.68 .11 195); --chip-7: oklch(.62 .02 260); }
+.chip.hue, .option { border: 1px solid color-mix(in oklch, var(--chip) 45%, transparent); background: color-mix(in oklch, var(--chip) 20%, var(--card)); color: color-mix(in oklch, var(--chip) 50%, var(--text-primary)); }
+.chip.hue { padding: 1px 8px; border-radius: 11px; font-size: 12px; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+button.chip.hue { min-height: var(--tag); padding-inline: 11px; border-radius: 14px; font-family: inherit; background: var(--card); text-align: start; cursor: pointer; transition: background-color 150ms ease; }
+/* Chosen, it is filled, with a thicker edge and heavier words. The others keep their colour on the edge and in words that stay easy to read. */
+button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: color-mix(in oklch, var(--chip) 28%, var(--card)); box-shadow: inset 0 0 0 1px var(--chip); font-weight: 600; }
+.trek-ui button.chip.hue:focus-visible { border-radius: 14px; }
+/* A checkbox and the mark that shows its answer are one drawing. */
+.box, .check { --box: 18px; --tick: 6px; display: inline-grid; place-items: center; width: var(--box); height: var(--box); border: 1.5px solid color-mix(in oklch, var(--text-primary) 55%, transparent); border-radius: 4px; vertical-align: middle; }
+.box[data-on], .check:checked { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+/* Two edges of a turned rectangle, raised by as much as the turn lowers them. */
+:is(.box[data-on], .check:checked)::before { content: ''; width: var(--tick); height: calc(var(--tick) + 4px); border: solid; border-width: 0 2px 2px 0; translate: 0 calc((var(--tick) / 2 - 1px) * -.707); rotate: 45deg; }
+.chip.warn { border-radius: 9px; background: var(--warn-soft); color: var(--warn); }
+.avatar { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: 0; }
+
+.trek-card:is(.panel, .toolbar) { margin-top: 14px; border-radius: 16px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; }
+.toolbar h2 { display: flex; align-items: center; gap: 7px; padding-inline-start: 10px; font-size: calc(14px + var(--wide) * 2); font-weight: 600; overflow-wrap: anywhere; }
+.toolbar .trek-btn { min-height: var(--tool); padding-block: 0; }
+.tabs { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.toolfacts { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 12px; max-width: 100%; }
+.people { display: inline-flex; gap: 3px; }
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-inline-start: auto; }
+.sort { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.actions .trek-btn { margin-inline-start: 4px; }
+.failure { flex: 1 1 100%; padding: 8px 12px; border-radius: 9px; background: var(--bad-soft); color: var(--bad); }
+
+.bar .segmented { font-size: var(--small); }
+.segmented { min-width: 0; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-secondary); overflow-x: auto; scrollbar-width: none; }
+.segmented > div { position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: max-content; min-width: 100%; isolation: isolate; }
+.segmented i { position: absolute; z-index: -1; inset-block: 0; inset-inline-start: 0; width: calc(100% / var(--of)); border-radius: 9px; background: var(--tab); box-shadow: 0 1px 3px color-mix(in oklch, var(--shade) 14%, transparent); transform: translateX(calc(100% * var(--index))); transition: transform 180ms var(--trek-ease-quint); }
+[dir="rtl"] .segmented i { transform: translateX(calc(-100% * var(--index))); }
+.segmented button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: calc(var(--tool) - 6px); padding: 0 14px; border: 0; border-radius: 9px; background: none; color: var(--text-secondary); cursor: pointer; transition: color 150ms ease; }
+.segmented span:not(.type-icon) { display: block; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.segmented button[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; }
+.segmented button:focus-visible { outline-offset: -2px; }
+
+.links { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
+.price { font-size: calc(16px + var(--wide) * 2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.best { color: var(--good); font-weight: 600; }
+.dotted { display: block; overflow-x: clip; }
+.dotted > span { display: flex; flex-wrap: wrap; margin-inline-start: -1em; }
+/* The dot stands in the room before each part. At the start of a line that room is cut off. */
+.dotted > span > span { position: relative; min-width: 0; padding-inline-start: 1em; }
+.dotted i { position: absolute; inset-inline-start: 0; width: 1em; text-align: center; white-space: pre; font-style: normal; }
+.mark { white-space: nowrap; font-size: 11px; font-weight: 500; }
+/* One that is lit is full, one that is not is only an outline, so they are told apart without their colour. */
+.stars { --icon: 18px; display: inline-flex; gap: 2px; color: var(--star); vertical-align: middle; }
+.stars i { display: grid; place-items: center; }
+.stars i:not([data-lit]) { color: color-mix(in oklch, var(--text-primary) 50%, transparent); }
+.stars [data-lit] .icon { fill: var(--lit); }
+/* Sideways it is slid over, up and down the form scrolls under the finger. */
+.stars[role="slider"] { --icon: 24px; gap: 0; width: fit-content; margin-inline-start: -4px; border-radius: 8px; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stars[role="slider"] i { width: 32px; height: var(--control); }
+.trek-ui .stars:focus-visible { border-radius: 8px; outline-offset: 0; }
+/* Its colour says how good the score is, and so does how much of it is filled; the number itself is always in the colour of text. */
+.rating { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+/* Below the ring where a name has no room beside it. */
+.rating > .about { flex: 1 1 min-content; max-width: 100%; }
+.rating .site { gap: 4px; }
+.rating .logo { width: 14px; height: 14px; }
+.ring { --size: 52px; position: relative; display: inline-grid; flex: none; place-content: center; justify-items: center; width: var(--size); height: var(--size); color: var(--tone); font-size: 15px; line-height: 1.1; }
+.ring[data-tone="high"] { --tone: var(--good); }
+.ring[data-tone="middle"] { --tone: var(--fair); }
+.ring[data-tone="low"] { --tone: var(--bad); }
+.ring svg { position: absolute; inset: 0; fill: none; stroke: currentColor; stroke-width: 3.6; rotate: -90deg; }
+.ring circle:first-child { opacity: .2; }
+.ring :is(b, small) { color: var(--ink); font-variant-numeric: tabular-nums; }
+.ring b[data-long] { font-size: .84em; }
+.ring small { color: var(--soft-ink); font-size: 10px; }
+.rating[data-small] { gap: 8px; }
+.rating[data-small] .ring { --size: 38px; font-size: 13px; }
+.about { min-width: 0; color: var(--soft-ink); font-size: var(--small); }
+/* Pressing what is shown changes it. The pencil says so: under the pointer, or always where there is none. */
+.mends { position: relative; isolation: isolate; cursor: pointer; }
+.mends::before { content: ''; position: absolute; z-index: -1; inset: 2px var(--reach, -8px); border-radius: 8px; }
+.mend { position: absolute; top: 4px; inset-inline-end: calc(var(--reach, -8px) + 4px); display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: var(--card); color: var(--soft-ink); cursor: pointer; }
+.trek-ui .mend:focus-visible { border-radius: 7px; }
+.mends:active::before { background: var(--bg-hover); }
+.unset { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border: 1px dashed color-mix(in oklch, var(--text-primary) 26%, transparent); border-radius: 7px; background: none; color: var(--soft-ink); cursor: pointer; }
+
+.standing { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.standing b { font-size: calc(14px + var(--wide) * 2); }
+.refused, .refused b { color: var(--bad); }
+/* The slider with my reason right below it; what the others gave comes after, on a scale of the same width. */
+.myscore { display: flex; align-items: center; gap: 7px; min-height: 24px; }
+.myscore b { font-size: 17px; line-height: 1; }
+.myscore .link { margin-inline-start: 6px; }
+.hint { color: var(--soft-ink); }
+.slide { display: flex; align-items: center; height: 30px; cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.slide input { appearance: none; width: 100%; height: var(--thumb); margin: 0; border-radius: 99px; background: none; pointer-events: none; }
+.slide input::-webkit-slider-runnable-track { height: 5px; border-radius: 99px; background: var(--track); }
+.slide input::-moz-range-track { height: 5px; border-radius: 99px; background: var(--track); }
+.slide input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc((5px - var(--thumb)) / 2); border: 3px solid var(--raised); border-radius: 50%; background: var(--mine); box-shadow: 0 1px 4px color-mix(in oklch, var(--shade) 40%, transparent); }
+.slide input::-moz-range-thumb { box-sizing: border-box; width: var(--thumb); height: var(--thumb); border: 3px solid var(--raised); border-radius: 50%; background: var(--mine); box-shadow: 0 1px 4px color-mix(in oklch, var(--shade) 40%, transparent); }
+.slide { --filled: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--share)); --rail: color-mix(in oklch, var(--text-primary) 16%, transparent);
+  --track: linear-gradient(to right, var(--mine) var(--filled), var(--rail) var(--filled)); }
+[dir="rtl"] .slide { --track: linear-gradient(to left, var(--mine) var(--filled), var(--rail) var(--filled)); }
+/* Not scored is a dashed line without a thumb, so it cannot be taken for a 0. */
+.slide.blank { --track: repeating-linear-gradient(to right, color-mix(in oklch, var(--text-primary) 40%, transparent) 0 5px, transparent 5px 10px); }
+.slide.blank input::-webkit-slider-thumb { opacity: 0; }
+.slide.blank input::-moz-range-thumb { opacity: 0; }
+.dots { position: relative; height: calc(var(--lanes) * (var(--dot) + 2px)); }
+.dots::before { content: ''; position: absolute; inset-inline: 0; top: calc(var(--dot) / 2 - 1px); height: 2px; border-radius: 99px; background: color-mix(in oklch, var(--text-primary) 16%, transparent); }
+.dots .avatar { position: absolute; top: calc(var(--lane) * (var(--dot) + 2px)); inset-inline-start: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--share)); width: var(--dot); height: var(--dot); margin-inline-start: calc(var(--dot) / -2); font-size: 10px; }
+.ends { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+.ends span:last-child { text-align: end; }
+.scores > .trek-input { margin-top: 4px; }
+.others { display: grid; gap: 8px; }
+.given { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.given li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
+
+.start { max-width: 800px; margin: 8vh auto; padding: 0 22px; text-align: center; }
+.start h2 { margin-bottom: 6px; font-size: 21px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
+.start .sub { text-wrap: balance; }
+.start .trek-btn { margin-top: 12px; }
+.start > .stack { margin-bottom: 22px; }
+/* TREK's own colour and icon for each type. */
+.type-icon { display: inline-grid; flex: none; color: var(--type); }
+[data-theme="dark"] :is(.type-icon, .stack) { --tint: 24%; color: color-mix(in oklch, var(--type, var(--soft-ink)) 78%, white); }
+/* Each type is a few cards one behind the other, as its candidates will lie: a picture, and a name and price below it. */
+.types { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 26px; }
+.types button { display: grid; justify-items: center; gap: 16px; padding: 22px 4px 14px; border: 0; border-radius: 16px; background: none; cursor: pointer; transition: background-color 150ms ease; }
+.types strong { font-weight: 600; }
+.stack { position: relative; display: inline-block; width: 66px; height: 88px; color: var(--type, var(--soft-ink)); }
+.stack i { position: absolute; inset: 0; border: 1px solid var(--edge); border-radius: 11px; background: linear-gradient(color-mix(in oklch, currentColor var(--tint, 14%), var(--card)) 70%, var(--card) 0); box-shadow: var(--lift); transition: transform 240ms var(--trek-ease-quint); }
+.stack i:nth-child(1) { transform: translateX(-13px) rotate(-9deg) scale(.94); }
+.stack i:nth-child(2) { transform: translateX(13px) rotate(9deg) scale(.94); }
+.stack i:nth-child(3) { display: grid; place-items: center; padding-bottom: 27px; }
+.stack i:nth-child(3)::after { content: ''; position: absolute; inset: auto 9px 8px; height: 10px; background: linear-gradient(var(--soft-ink), var(--soft-ink)) 0 0 / 78% 3px no-repeat, linear-gradient(var(--soft-ink), var(--soft-ink)) 0 100% / 46% 3px no-repeat; opacity: .38; }
+.trek-skeleton.block { height: 440px; border-radius: 16px; }
+
+/* The board fills the frame. The cards are laid out and moved by the engine; what is in them follows from their shape. */
+.board { position: relative; height: 100%; overflow: hidden; background: var(--page); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.board :is(input, .leaf dd, .lay [role="cell"]) { user-select: text; -webkit-user-select: text; }
+.stage { position: absolute; z-index: 1; inset: 0; overflow: hidden; overscroll-behavior: contain; }
+.board:is([data-view="overview"], [data-view="archive"]):not([data-dragging]) .stage { overflow-y: auto; }
+.board[data-view="compare"]:not([data-dragging]) .stage { overflow-x: auto; scrollbar-width: none; }
+.intro { transition: opacity 160ms ease, visibility 160ms; }
+.intro[inert] { opacity: 0; visibility: hidden; }
+.bar { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; align-items: center; gap: 6px; height: var(--bar); padding: 0 24px; background: var(--page); }
+.bar b:not(.count) { margin-inline-start: 6px; color: var(--ink); font-size: var(--small); }
+.bar .trek-btn, .selection .trek-btn { min-height: 34px; padding-block: 0; }
+.bar .sub { white-space: nowrap; }
+.bar .link { min-height: 34px; padding: 0 10px; border-radius: 9px; }
+.pager { position: absolute; z-index: 5; top: var(--pager); left: 50%; display: flex; align-items: center; gap: 6px; height: 44px; translate: -50% 0; }
+.board[data-dragging] .pager { visibility: hidden; }
+.at { min-width: 44px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tool { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--text-secondary); font-size: var(--small); white-space: nowrap; cursor: pointer; transition: background-color 150ms ease; }
+.tool:active { background: var(--bg-selected); }
+.round:disabled { opacity: .3; cursor: default; }
+/* What a button does shows in its colour, the same everywhere: neutral takes something out of view and nothing else, blue files it away or brings it back, red deletes for good. */
+:is(.tool, .round).quiet { background: color-mix(in oklch, var(--text-primary) 8%, transparent); color: var(--ink); }
+:is(.tool, .round).file { background: var(--keep-soft); color: var(--keep); }
+:is(.tool, .round).danger { background: var(--bad-soft); color: var(--bad); }
+:is(.tool, .round):is(.quiet, .file, .danger):active { background-image: linear-gradient(var(--bg-selected), var(--bg-selected)); }
+.round.home { margin-inline-end: 4px; border: 1px solid var(--line); background: var(--raised); color: var(--ink); }
+.tool[aria-pressed="true"], .round[aria-pressed="true"] { background: var(--bg-selected); color: var(--ink); }
+
+/* The same object in every view: a picture, and a name and price below it. The engine sets the size and `--photo`, the height of the picture. */
+.card { position: absolute; top: 0; inset-inline-start: 0; contain: layout style; }
+.rise { position: absolute; inset: 0; transition: translate 240ms var(--trek-ease-quint), rotate 240ms var(--trek-ease-quint); }
+.face { position: absolute; inset: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; background: var(--card); box-shadow: var(--lift); transition: box-shadow 240ms ease; }
+.card:is([data-shape="open"], [data-shape="stack"]) .face { border-radius: 18px; box-shadow: var(--deep); }
+[data-dragging] .card[style*="z-index: 9"], [data-dragging] .card[style*="z-index: 8"] { pointer-events: none; }
+[data-dragging] .card[style*="z-index: 9"] .face { box-shadow: var(--high); }
+[data-dragging] .card :is(.pick, .acts) { visibility: hidden; }
+/* The further back in the stack, the darker. */
+.face::after { content: ''; position: absolute; inset: 0; background: black; opacity: calc(var(--shade-of) * var(--deepest)); pointer-events: none; }
+.hit { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 16px; background: none; cursor: pointer; scroll-margin-block: 24px 90px; }
+.trek-ui .hit:focus-visible { outline: none; }
+.card[data-shape="open"] .hit.zoom { height: var(--photo); cursor: zoom-in; }
+.trek-ui .hit.zoom:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+/* In the middle of the space for a picture. */
+.pictures { position: absolute; top: var(--photo); }
+.unset.pictures { inset-inline: 0; width: max-content; min-height: 36px; margin: calc(var(--photo) / -2) auto 0; padding-inline: 14px; background: var(--card); color: var(--ink); translate: 0 -50%; }
+.card:has(.unset.pictures) .photo span { visibility: hidden; }
+.picturebar { container-type: inline-size; position: absolute; inset: 0 0 auto; height: var(--photo); pointer-events: none; }
+/* What a picture shows, in its lower corner wherever it is seen: a veil just dark enough for white words. */
+.tag { position: absolute; bottom: 8px; inset-inline-start: 8px; max-width: calc(100% - 16px); padding: 2px 8px; overflow: hidden; border-radius: 99px; background: rgba(0, 0, 0, .6); color: #fff; font-size: 11px; font-weight: 500; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); pointer-events: none; }
+/* The dots stay in the middle, so the words have what is left beside them. A narrow picture with many dots has them above. */
+.picturebar { --dots: min(var(--n) * 24px, 100cqi - 132px); }
+.tag:has(~ .spots) { max-width: calc(50cqi - var(--dots) / 2 - 12px); }
+@container (max-width: 290px) {
+  .tag:has(~ .spots > :nth-child(7)) { bottom: 28px; max-width: calc(100% - 16px); }
+  .spots:has(> :nth-child(7)) { --dots: min(var(--n) * 24px, 100cqi - 16px); }
+}
+.picturebar :is(.turn, .spots) { pointer-events: auto; }
+.turn { position: absolute; top: 50%; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in oklch, var(--card) 92%, transparent); color: var(--ink); box-shadow: var(--lift); translate: 0 -50%; }
+.trek-ui .turn:focus-visible { border-radius: 50%; }
+.turn.back { inset-inline-start: 10px; }
+.turn.next { inset-inline-end: 10px; }
+.spots { position: absolute; bottom: 5px; left: 50%; display: flex; width: var(--dots); touch-action: none; translate: -50% 0; }
+.spots button { display: grid; flex: 0 1 auto; place-items: center; width: 24px; min-width: 12px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; }
+.spots button::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .65); box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); transition: scale 150ms ease, background-color 150ms ease; }
+.spots [aria-pressed="true"]::before { background: #fff; scale: 1.35; }
+/* Focus follows the cards by itself, and only shows while the keyboard is in use: it looks like a selection. */
+.board:not([data-keys]) :focus-visible:not(input) { outline: none; }
+.board[data-keys] .card:has(.hit:not(.zoom):focus-visible) .face { outline: 2px solid var(--accent); }
+.board[data-dragging], .board[data-dragging] * { cursor: grabbing !important; }
+.photo { position: relative; height: var(--photo); overflow: hidden; background: var(--quiet); }
+/* Its pictures side by side; `--slide` is how far a finger has taken them. */
+.strip { position: absolute; inset: 0; transform: translateX(calc(var(--at) * var(--way, -100%) + var(--slide, 0px))); transition: transform 260ms var(--trek-ease-quint); }
+[dir="rtl"] .strip { --way: 100%; }
+[data-sliding] .strip { transition: none; }
+.strip i { position: absolute; inset-block: 0; inset-inline-start: calc(var(--n) * 100%); width: 100%; }
+.strip img { position: absolute; inset: 0; }
+.photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo > span:not(.tag) { display: grid; place-items: center; height: 100%; color: var(--text-secondary); font-size: 11px; }
+.info { display: grid; align-content: center; gap: 2px; height: var(--label); padding: 0 12px; }
+.info > strong { overflow: hidden; font-size: calc(14px + var(--wide) * 2); font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.brief { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; overflow: hidden; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.brief > :last-child { flex: none; }
+/* What does not fit beside the amount goes below it, for which the fixed height of the label has room. */
+.cost, .cost .price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; min-width: 0; }
+.cost { flex: 1; }
+.cost > .sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cost > .sub, .cost .mark { font-size: 11px; line-height: 1.3; }
+.brief .price { font-size: calc(14px + var(--wide) * 2); }
+.brief b { font-size: calc(13px + var(--wide) * 2); }
+.pick { position: absolute; top: 0; inset-inline-start: 0; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--soft-ink); cursor: pointer; }
+/* What lies on a picture is a circle of one size, with its centre 22px from both edges; what can be pressed is larger than that. */
+:where(.pick, .rise > .acts .round, .shot > .round) .icon { width: 28px; height: 28px; padding: 6px; border-radius: 50%; background-color: color-mix(in oklch, var(--card) 94%, transparent); box-shadow: 0 1px 4px rgba(0, 0, 0, .28); transition: background-color 150ms ease; }
+.pick .icon { padding: 4.5px; border: 1.5px solid color-mix(in oklch, var(--text-primary) 45%, transparent); }
+[data-theme="dark"] .pick .icon { border-color: color-mix(in oklch, var(--text-primary) 74%, transparent); }
+.pick[aria-pressed="false"] path { visibility: hidden; }
+.pick[aria-pressed="true"] .icon { border-color: var(--accent); background-color: var(--accent); color: var(--accent-text); }
+.trek-ui .pick:focus-visible { border-radius: 16px; outline-offset: -4px; }
+:is(.rise, .shot) > .chip { position: absolute; top: 22px; inset-inline-end: 8px; translate: 0 -50%; }
+/* In the dark its own ground lets the picture through. */
+.rise > .chip.good { background: linear-gradient(var(--good-soft), var(--good-soft)) var(--card); }
+/* A selected card is raised and tilted. */
+.card[data-shape="grid"][data-picked] .rise { translate: 0 -10px; rotate: -2deg; }
+[dir="rtl"] .card[data-shape="grid"][data-picked] .rise { rotate: 2deg; }
+.card[data-shape="grid"][data-picked] .face { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--high); }
+.card[data-shape="grid"] .rise:has(.hit:active) { translate: 0 -4px; }
+.carried { position: absolute; top: -10px; inset-inline-end: -10px; padding: 3px 10px; border-radius: 99px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.taken { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 6px 10px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 12px; }
+.card .taken { position: absolute; z-index: 1; inset: 1px 1px auto; border-radius: 15px 15px 0 0; }
+.card[data-shape="open"] .taken { padding-inline: 18px; border-radius: 17px 17px 0 0; }
+.taken .link { color: inherit; text-decoration: underline; }
+
+/* The details come up from the lower edge of the open card, below its name. */
+.card:is([data-shape="open"], [data-shape="stack"]) .info { padding-inline: 20px; }
+.card:is([data-shape="open"], [data-shape="stack"]) .info > strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: calc(17px + var(--wide) * 1); line-height: 1.2; white-space: normal; }
+.card:is([data-shape="open"], [data-shape="stack"]) .brief { font-size: 13px; }
+.card[data-shape="open"] .hit { height: calc(var(--photo) + var(--label)); cursor: grab; }
+.card:is([data-shape="open"], [data-shape="stack"]) .hit { border-radius: 18px; touch-action: pan-y; }
+.leafwrap { container-type: inline-size; visibility: var(--leaf-seen); }
+/* The bar lies in the margin here as well, so what is written ends below the average. */
+.leaf { display: grid; grid-template-columns: 57.5cqi 42.5cqi; align-items: start; height: var(--leaf); overflow: hidden auto; border-top: 1px solid var(--line); }
+.leaf > div { padding: 14px 20px; }
+.facts-side { container-type: inline-size; }
+.score-side { display: grid; gap: 12px; min-height: 100%; align-content: start; border-inline-start: 1px solid var(--line); }
+/* Side by side neither would have room for a tag. */
+@container (max-width: 479px) {
+  .leaf { display: block; }
+  .leaf > div { width: 100cqi; }
+  .leaf > .score-side { padding-top: 0; border: 0; }
+}
+.summary { margin-bottom: 8px; }
+/* The names have one width, that of the longest, so what they hold is in line. Two short facts share a line. */
+.rows { --name: min(var(--letters) * .56em + 24px, max(45cqi, 120px)); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 10px; }
+.rows > div { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); grid-column: 1 / -1; column-gap: 10px; align-items: center; padding: 8px 0; }
+.rows > [data-half] { grid-column: auto; }
+.rows > [data-half="2"] { padding-inline-start: 8px; }
+.rows:not(.beside) > div:not(:first-child, [data-half="1"]:first-child + [data-half="2"]) { border-top: 1px solid var(--line); }
+@container (max-width: 339px) { .rows > [data-half]:not(:has(.box)) { grid-column: 1 / -1; padding-inline-start: 0; } }
+@container (max-width: 299px) { .rows > [data-half] { grid-column: 1 / -1; padding-inline-start: 0; } }
+@container (min-width: 300px) { .rows:has(> [data-half]) { --name: min(var(--letters) * .56em + 24px, max(33cqi, 120px)); } }
+.rows dt { display: flex; align-self: start; align-items: start; gap: 7px; color: var(--soft-ink); --icon: 15px; }
+.rows dt .icon { height: 1lh; }
+.rows:has(+ .rows) { margin-bottom: 0; }
+.rows + .rows { border-top: 1px solid var(--line); }
+.rows:not(.above) dt:not(:has(.icon)) { padding-inline-start: calc(var(--icon) + 7px); }
+/* Side by side as far as each fits on its line: columns of one width, unless something needs more, which then has a line of its own. */
+.rows.beside { gap: 0 16px; }
+.rows.beside > div { flex: 1 1 calc((100% - (var(--of) - 1) * 16px) / var(--of)); min-width: fit-content; max-width: 100%; border: 0; }
+.rows.above > div { grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: 2px; }
+.rows > div:has(.ring) dt { align-self: center; }
+.rows.above > div:has(.ring) dt { align-self: start; }
+.rows :is(dt, dd) { overflow-wrap: anywhere; }
+.rows.above :is(dt, dd) { overflow-wrap: break-word; }
+.blanks { display: flex; flex-wrap: wrap; gap: 6px; }
+.blanks .unset { min-height: 28px; font-size: var(--small); }
+.facts-side .links { margin-top: 10px; }
+.score-side .choose { width: 100%; }
+
+.meta { position: absolute; inset: auto 12px 12px; display: grid; gap: 4px; align-content: end; }
+.card[data-shape="archived"] .photo { filter: saturate(.5); }
+.meta .acts { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.why { display: block; overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.meta .trek-input { min-height: 30px; padding-block: 3px; }
+
+/* In a comparison each card is a long one, and this is what is written on it: one table over all cards, whose rows keep them in line. */
+.card[data-shape="head"] .hit { inset-block-end: auto; height: calc(var(--photo) + var(--label)); cursor: grab; }
+.rise > .acts { display: flex; }
+:is(.rise > .acts, .shot > .round) { position: absolute; top: calc(22px - var(--press) / 2); inset-inline-end: calc(22px - var(--press) / 2); --press: 36px; }
+:is(.rise > .acts, .shot) > .round { width: var(--press); height: var(--press); border-radius: 50%; background: none; color: var(--ink); }
+.trek-ui .acts .round:focus-visible { border-radius: 50%; }
+.lay { position: absolute; z-index: 80; overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: none; }
+.trek-ui .lay:focus-visible { border-radius: 16px; }
+.line { display: grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
+.line > [role="cell"] { --reach: 4px; position: relative; min-width: 0; margin-inline: calc(var(--gap) / 2 + 1px); padding: 7px 12px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; opacity: var(--o); transform: translateX(var(--x)); }
+.name { display: flex; align-items: center; gap: 5px; margin-bottom: 1px; color: var(--soft-ink); font-size: 11px; line-height: 1.5; --icon: 13px; }
+.line.more > [role="cell"] { border-top: 1px solid var(--line); }
+/* Scoring stays in reach however many criteria there are. */
+/* One pixel over the edge, as its height is seldom a whole number of them, and the row behind it would show in the rest. */
+.dock { position: sticky; z-index: 2; bottom: -1px; }
+.dock > [role="cell"] { display: grid; grid-template-rows: auto 1fr auto; gap: 4px; padding-block: 8px 12px; border-radius: 0 0 15px 15px; background: var(--card); box-shadow: 0 -8px 14px -10px color-mix(in oklch, var(--shade) 30%, transparent); }
+.dock .choose { width: 100%; min-height: 34px; margin-top: 2px; }
+.dock .chip { justify-self: start; }
+/* Where there is no room for that, the cards stand small above rows that are read downwards. */
+.card[data-shape="tile"] .face { border-radius: 12px; }
+.card[data-shape="tile"] .info { height: var(--name); padding: 0 6px; }
+.card[data-shape="tile"] .info > strong { font-size: 11px; text-align: center; }
+.card[data-shape="tile"] .hit { border-radius: 12px; }
+.card[data-shape="tile"][data-taken] .photo { filter: saturate(.3); opacity: .6; }
+.board[data-rows] .stage { overflow: hidden; }
+/* Under the small cards, which come from below and pass over it. */
+.board[data-rows] .lay { z-index: 50; background: var(--page); }
+.groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; max-width: 600px; margin-inline: auto; padding: 2px 12px 28px; }
+.groups h3 { --icon: 14px; display: flex; align-items: end; line-height: 1.4; gap: 6px; min-height: 36px; margin: 0; padding: 0 4px 6px; color: var(--soft-ink); font-size: 12px; font-weight: 500; }
+.groups h3 .icon { margin-bottom: calc((1lh - var(--icon)) / 2); }
+.groups h3 .link { min-width: 44px; align-items: end; margin-block-end: -6px; padding-block-end: 6px; font-weight: 500; }
+.groups .segmented + ul { margin-top: 8px; }
+.groups > .taken { margin-block: 4px; }
+.shots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.shots button { min-width: 0; padding: 0; border: 0; border-radius: 12px; background: none; text-align: center; cursor: zoom-in; }
+.shots button:disabled { cursor: default; }
+.shots .photo { height: auto; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: 12px; }
+.shots button > span { display: block; overflow: hidden; padding: 4px 6px 2px; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.groups section > ul { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+/* The names take as much more as their longest word needs, on all lines alike. */
+.groups section > ul { display: grid; grid-template-columns: minmax(min-content, 2fr) minmax(0, 3fr) var(--mend, auto); column-gap: 12px; }
+.groups section > ul > li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 44px; margin-inline-start: 12px; padding: 6px 0; padding-inline-end: 8px; }
+.groups section > ul > li + li { border-top: 1px solid var(--line); }
+.who { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.who i { flex: none; overflow: hidden; width: 28px; height: 28px; border-radius: 7px; background: var(--quiet); }
+.who img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.who > span { display: -webkit-box; overflow: hidden; max-width: 38vw; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; overflow-wrap: break-word; }
+.score .who > span, .words .who > span { max-width: none; }
+.value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.value .sub { font-size: 11px; text-wrap: balance; }
+/* Words go below the name, over the whole width. */
+/* A line without a pencil keeps its room, so the values stay under each other. */
+.groups:has(.mend) { --mend: 26px; }
+.groups section > ul > .words { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+.words > .value { grid-row: 2; }
+.words > .mend { grid-area: 1 / 2 / span 2; }
+.groups .mends { --reach: 4px; }
+.groups .mend { position: static; background: none; }
+.groups section > ul > .score { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding-block: 8px 12px; }
+.groups section > ul > .score + .score { border-top-width: 6px; border-top-color: var(--quiet); }
+.scorehead { display: flex; align-items: center; }
+.scorehead .who { font-weight: 600; }
+.score .round { margin-block: -5px; margin-inline-end: -8px; }
+:is(.score, .help) summary { display: flex; align-items: center; gap: 4px; width: fit-content; min-height: 44px; color: var(--soft-ink); cursor: pointer; }
+:is(.fold, summary) .icon-down { transition: rotate 180ms var(--trek-ease-quint); }
+:is([aria-expanded="true"], [open] > summary) > .icon-down { rotate: 180deg; }
+.score .given { padding-block-end: 8px; }
+.score .choose { min-height: 44px; }
+:is(.score, .score-side) > .chip { justify-self: start; }
+@media (prefers-reduced-motion: no-preference) {
+  .meta, .card .acts, .bar, .board[data-rows] .lay { animation: fade-in 200ms var(--trek-ease-quint); }
+  .selection, .zone, .basket .hint { animation: fade-in 200ms ease; }
+}
+
+/* The archive, and where a card is dragged to put it there. The button stays in its place; only what it shows moves. */
+.basket { position: absolute; z-index: 6; inset-block-end: max(var(--corner), env(safe-area-inset-bottom)); inset-inline-start: var(--corner); --corner: 24px; width: 52px; height: 52px; padding: 0; border: 0; background: none; cursor: pointer; }
+.bin { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 50%; background: var(--raised); color: var(--soft-ink); box-shadow: var(--high); transition: scale 240ms var(--trek-ease-quint), background-color 150ms ease, color 150ms ease; }
+.bin .icon { overflow: visible; }
+.bin .lid { transform-origin: 19px 7px; transition: rotate 240ms var(--trek-ease-quint), translate 240ms var(--trek-ease-quint); transition-delay: 200ms; }
+.bin[data-full] { color: var(--ink); }
+.bin[data-full] path:not(.lid) { fill: color-mix(in oklch, currentColor 16%, transparent); }
+.bin b { position: absolute; top: -3px; inset-inline-end: -3px; display: grid; place-items: center; min-width: 20px; height: 20px; padding-inline: 5px; border-radius: 99px; background: var(--accent); color: var(--accent-text); box-shadow: 0 0 0 2px var(--page); font-size: 11px; line-height: 1; }
+.basket:active .bin { scale: .94; }
+[data-dragging] .bin { scale: 1.15; border-color: var(--accent); color: var(--ink); }
+.basket[data-over] .bin { scale: 1.45; background: var(--accent); color: var(--accent-text); }
+.basket[data-over] .lid { rotate: 32deg; translate: 0 -2px; }
+.basket[data-over] b { background: var(--raised); color: var(--ink); box-shadow: none; }
+/* Once a card is let go, the lid stays open until it has fallen in. */
+[data-dragging] .lid { transition-delay: 0ms; }
+.basket .hint { position: absolute; top: 50%; inset-inline-start: calc(100% + 20px); padding: 4px 12px; border-radius: 99px; background: var(--raised); color: var(--ink); box-shadow: var(--lift); font-weight: 600; white-space: nowrap; translate: 0 -50%; pointer-events: none; }
+.selection { position: absolute; z-index: 5; bottom: 16px; left: 50%; display: flex; align-items: center; gap: 6px; min-height: 52px; padding-inline: 18px 9px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); box-shadow: var(--high); font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; }
+.selection .grow { margin-inline-end: 10px; font-weight: 600; }
+.selection .trek-btn { margin-inline-start: 0; }
+/* What is chosen, as a few small cards one behind the other. */
+.pile { position: relative; flex: none; width: 46px; height: 64px; margin-block: -26px 6px; margin-inline-end: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.pile i { position: absolute; inset: 0; z-index: calc(4 - var(--index)); overflow: hidden; border: 2px solid var(--card); border-radius: 7px; background: var(--quiet); box-shadow: 0 1px 4px color-mix(in oklch, var(--shade) 34%, transparent); transform: translateX(calc(var(--index) * 6px)) rotate(calc(var(--index) * 7deg - 6deg)); transition: transform 240ms var(--trek-ease-quint); }
+[dir="rtl"] .pile i { transform: translateX(calc(var(--index) * -6px)) rotate(calc(6deg - var(--index) * 7deg)); }
+.pile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Where a card may land shows as soon as it is lifted, and stays below it. */
+.zone { position: absolute; z-index: 6; display: grid; place-items: center; border: 1.5px solid color-mix(in oklch, var(--accent) 30%, transparent); border-radius: 16px; background: color-mix(in oklch, var(--page) 88%, transparent); pointer-events: none; transition: background-color 150ms ease; }
+.zone[data-over] { border-color: var(--accent); background: color-mix(in oklch, var(--accent) 18%, var(--page)); }
+.zone span { padding: 4px 12px; border-radius: 99px; background: var(--card); box-shadow: var(--lift); font-weight: 600; }
+.nothing { position: absolute; inset-block: var(--bar) 24px; inset-inline-start: 24px; width: calc(100vw - 48px); display: grid; place-content: center; gap: 6px; text-align: center; }
+.nothing h2 { font-size: 21px; font-weight: 600; }
+
+/* What to do, and right beside it what it does. */
+:is(.keys, .gestures) { display: grid; grid-template-columns: fit-content(56%) minmax(0, 1fr); }
+.keys { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 14px; }
+:is(.keys, .gestures) > div { display: grid; grid-template-columns: subgrid; grid-column: span 2; align-items: center; column-gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+:is(.keys, .gestures) dd { color: var(--soft-ink); }
+kbd { display: inline-block; min-width: 26px; margin-inline-end: 4px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-primary); font: inherit; font-size: 12px; text-align: center; white-space: nowrap; }
+
+.menu { position: fixed; z-index: 40; width: max-content; min-width: 140px; max-width: min(280px, calc(100vw - 16px)); max-height: min(420px, calc(100vh - 24px)); padding: 5px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--ink); box-shadow: 0 12px 30px color-mix(in oklch, var(--shade) 16%, transparent); animation: popover-in 180ms var(--trek-ease-quint); }
+.menu > button { overflow-wrap: anywhere; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 6px 9px; border: 0; border-radius: 8px; background: none; font-size: var(--small); text-align: start; cursor: pointer; }
+.menu > button > span:not(.type-icon) { flex: 1; min-width: 0; }
+.menu > [aria-checked="true"] { font-weight: 600; }
+.menu > button:focus-visible { background: var(--bg-hover); outline-offset: -2px; }
+.menu .danger { color: var(--bad); }
+.menu .file { color: var(--keep); }
+
+/* A list to choose from, as in TREK: as wide as its control at least, with the search above it and a check at the end of the one that stands. */
+.menu.listed { display: flex; flex-direction: column; min-width: max(var(--from), 96px); max-width: min(340px, calc(100vw - 16px)); max-height: min(320px, calc(100vh - 24px)); overflow: hidden; }
+.typed-in { display: flex; min-height: 0; }
+/* The line that is marked in it says where the keyboard is. */
+.trek-ui .typed-in:focus-visible, .typed-in:focus-visible { outline: none; }
+.options { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.options [role="option"] { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px; border-radius: 8px; line-height: 1.4; cursor: pointer; }
+.options [role="option"] > span { overflow-wrap: anywhere; }
+.options [role="option"] > span:not(.sub) { flex: 1 0 auto; max-width: 100%; }
+.options .sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-align: end; text-overflow: ellipsis; white-space: nowrap; }
+.options [data-at] { background: var(--bg-hover); }
+.options [aria-selected="true"] { background: var(--bg-selected); font-weight: 600; }
+.options > [data-last]:not(:last-child) { position: relative; margin-bottom: 9px; }
+.options > [data-last]:not(:last-child)::after { content: ''; position: absolute; inset: auto 6px -5px; height: 1px; background: var(--line); }
+.search { position: relative; display: block; flex: none; margin-bottom: 5px; }
+.search .icon { position: absolute; top: 50%; inset-inline-start: 10px; color: var(--soft-ink); translate: 0 -50%; pointer-events: none; }
+.search input { appearance: none; -webkit-appearance: none; width: 100%; height: 34px; padding: 0 10px; padding-inline-start: 34px; border: 0; border-radius: 9px; background: var(--quiet); color: var(--ink); font: inherit; outline: none; }
+.trek-ui .search input:focus-visible, .search input:focus-visible { border-radius: 9px; outline: none; }
+.search input::-webkit-search-cancel-button { display: none; }
+/* As high however little is found, so the search stays where it is. */
+.menu.listed:has(.search) { width: 280px; height: 320px; padding-inline: 11px 0; }
+/* Under a search the lines are as wide as that, and the bar lies beside them. */
+.menu.listed .search { margin-inline-end: 11px; }
+.menu.listed .search ~ .options > div { width: 256px; }
+/* The few that are likely stand under their headings, all of them in sight. */
+.options p { padding: 7px 10px 3px; color: var(--soft-ink); font-size: 11px; font-weight: 500; line-height: 1.3; }
+.options [role="group"]:first-child p { padding-top: 3px; }
+.menu.listed.sources { min-width: max(var(--from), 220px); max-height: min(420px, calc(100vh - 24px)); }
+.sources [role="option"] { padding-block: 5px; min-height: 32px; }
+/* Logos are drawn as they are. On a dark page one that would sink into it lies on a light plate. */
+.logo { flex: none; width: 16px; height: 16px; border-radius: 4px; object-fit: contain; }
+.options .logo { width: 18px; height: 18px; }
+[data-theme="dark"] .logo[data-plate] { padding: 1.5px; background: #f4f4f5; }
+/* The logo stays with the first word of the name. */
+.site { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; vertical-align: bottom; }
+.site > span { min-width: 0; overflow-wrap: break-word; }
+.source-field { position: relative; }
+.suggest.source-field > .logo { position: absolute; z-index: 1; top: calc((var(--control) - 16px) / 2); inset-inline-start: 11px; pointer-events: none; }
+.suggest.source-field > .logo + input { padding-inline-start: 34px; }
+.none { padding: 10px 10px 12px; text-align: center; }
+
+/* A month, or the months of a year. */
+.menu.holds { width: auto; min-width: 0; padding: 12px; }
+.calendar { width: 252px; }
+.turns { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.turns .round { width: 32px; height: 32px; }
+.turns .tool { color: var(--ink); font-size: 13px; font-weight: 600; }
+:is(.days, .months) { display: grid; }
+.days { grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
+.months { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+[dir="rtl"] :is(.trek-ui, dialog) .days span { text-align: center; }
+.days span { padding-block: 4px; color: var(--soft-ink); font-size: 11px; font-weight: 500; text-align: center; }
+:is(.days, .months) button { height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; font-variant-numeric: tabular-nums; cursor: pointer; }
+.months button { height: 40px; }
+.days button:disabled { cursor: default; }
+.days button:disabled:not([data-within]) { opacity: .3; }
+.days [aria-current="date"] { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--text-primary) 34%, transparent); }
+.days [data-within] { border-radius: 0; background: color-mix(in oklch, var(--accent) 12%, transparent); }
+.days [data-within="from"] { border-start-start-radius: 8px; border-end-start-radius: 8px; }
+.days [data-within="to"] { border-start-end-radius: 8px; border-end-end-radius: 8px; }
+:is(.days, .months) [aria-pressed="true"] { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+.bounds { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.under { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: 8px; }
+.clock { display: flex; align-items: center; gap: 8px; }
+.clock .link { align-self: stretch; margin-inline-start: 4px; }
+.dial { display: grid; justify-items: center; }
+.dial .round { width: 44px; height: 28px; }
+.clock b { font-size: 20px; line-height: 1; }
+.dial b { display: grid; place-items: center; width: 48px; height: 40px; border-radius: 9px; background: var(--quiet); }
+
+/* What a control does, and apart from the words the key that does the same. */
+.tip { position: fixed; inset: auto; width: max-content; max-width: min(300px, calc(100vw - 16px)); margin: 0; padding: 5px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); color: var(--ink); box-shadow: 0 6px 18px color-mix(in oklch, var(--shade) 18%, transparent); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; pointer-events: none; animation: fade-in 120ms ease; }
+.tip kbd { min-width: 20px; margin-inline: 8px 0; padding: 0 5px; font-size: 11px; line-height: 17px; }
+.tip kbd + kbd { margin-inline-start: 3px; }
+
+.notices > div { position: fixed; z-index: 50; inset: 60px 0 auto; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+/* At the top, not at the bottom as in Fieldnotes: there it would cover the scores, the actions of a selection and the archive. */
+.notice { display: flex; align-items: center; gap: 12px; max-width: 560px; min-height: 40px; padding: 5px 16px; border-radius: 18px; background: color-mix(in oklch, var(--raised) 90%, transparent); color: var(--text-secondary); font-size: var(--small); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: 0 0 0 1px color-mix(in oklch, var(--text-primary) 10%, transparent), 0 8px 24px color-mix(in oklch, var(--shade) 14%, transparent); pointer-events: auto; animation: notice-in 260ms var(--trek-ease-quint); }
+.notice.bad { color: var(--bad); }
+.notice button { flex: none; min-height: 30px; margin-inline-end: -10px; padding: 0 12px; border: 0; border-radius: 99px; background: none; color: var(--text-primary); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+dialog { width: min(560px, calc(100vw - 40px)); max-height: min(720px, calc(100vh - 40px)); padding: 0; border: 1px solid color-mix(in oklch, var(--text-primary) 10%, transparent); border-radius: 16px; background: var(--raised); color: var(--ink); overflow: hidden; box-shadow: 0 18px 54px color-mix(in oklch, var(--shade) 24%, transparent); animation: dialog-in 220ms var(--trek-ease-quint); }
+dialog.wider { width: min(640px, calc(100vw - 40px)); }
+dialog:has(.parts-of) { width: min(760px + var(--wide) * 80, 100vw - 40px); max-height: min(840px, calc(100vh - 40px)); }
+dialog[tabindex]:focus-visible { outline: none !important; }
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: fade-in 260ms var(--trek-ease-quint); }
+[data-theme="dark"] dialog::backdrop { -webkit-backdrop-filter: blur(8px) saturate(115%); backdrop-filter: blur(8px) saturate(115%); }
+dialog.leaving { animation: dialog-out 160ms var(--trek-ease-quint) forwards; }
+dialog.leaving::backdrop { animation: fade-out 160ms ease forwards; }
+dialog > form { --side: 20px; container-type: inline-size; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+/* As in TREK's editors: the band on top and the buttons stay, and what belongs together stands in a panel of its own. */
+dialog header { display: flex; flex: none; align-items: center; gap: 14px; padding: 16px var(--side, 20px); border-bottom: 1px solid var(--line); background: color-mix(in oklch, var(--type, var(--accent)) 7%, transparent); }
+dialog header .round { align-self: flex-start; border-radius: 50%; }
+.tile-icon { display: grid; flex: none; place-items: center; overflow: hidden; width: 46px; height: 46px; border-radius: 14px; background: color-mix(in oklch, var(--type, var(--accent)) 14%, var(--raised)); color: var(--type, var(--accent)); }
+/* The icon of the type is also where it is changed. */
+.tile-icon:has(.kind) { width: auto; }
+.kind { display: flex; align-items: center; gap: 3px; height: 100%; padding: 0 8px 0 11px; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; }
+.kind .icon-down { color: var(--text-secondary); transition: rotate 180ms var(--trek-ease-quint); }
+.tile-icon img { width: 100%; height: 100%; object-fit: cover; }
+dialog h2, .title { font-size: 20px; font-weight: 700; line-height: 1.3; }
+dialog h2 { overflow-wrap: anywhere; text-wrap: balance; }
+dialog header .eyebrow { color: var(--text-secondary); overflow: hidden; letter-spacing: normal; text-transform: none; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.title { display: block; width: 100%; padding: 2px 0; border: 0; border-bottom: 1.5px solid color-mix(in oklch, var(--text-primary) 18%, transparent); border-radius: 0; background: none; color: inherit; font-family: inherit; }
+.titled { display: grid; align-items: center; }
+.titled > * { grid-area: 1 / 1; }
+.titled > .title { padding-inline-end: 20px; }
+.titled > .required { justify-self: end; margin-inline-end: 2px; font-size: 20px; line-height: 1; }
+.required { color: var(--bad); font-style: normal; font-weight: 700; pointer-events: none; }
+.required::before { content: '*'; }
+.trek-ui .title:focus-visible, .title:focus-visible { border-color: var(--accent); border-radius: 0; outline: none; }
+.trek-ui .title::placeholder { color: var(--text-secondary); font-weight: 500; }
+dialog .body { flex: 1; min-height: 0; padding-block: 16px 20px; padding-inline-start: var(--side); overflow-y: auto; overscroll-behavior: contain; }
+.body, .parts-of { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; }
+/* As wide as the form leaves it, not as the body does: the bar lies in the margin, and the sections stay in line with the header and the buttons. */
+.body { grid-template-columns: calc(100cqi - 2 * var(--side)); }
+dialog footer { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px var(--side); border-top: 1px solid var(--line); }
+.part { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-secondary); }
+/* What stands beside a field, or opens from it, has the size of its words, which the kit does not enlarge on a wide screen. */
+.part, .menu.listed { font-size: 13px; }
+.menu.listed .sub { font-size: inherit; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.head h3 { flex: none; }
+.part .head .segmented { width: auto; height: auto; margin-block: -5px; border-radius: 10px; }
+.head .segmented :is(button, i) { border-radius: 7px; }
+.head .segmented button { min-height: 26px; font-size: var(--small); }
+.part h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.part h3 .icon { color: var(--soft-ink); }
+/* As wide as what goes in: a date, a price or a coordinate; a time; a count. A list is as wide as its longest line, and text takes the whole one. */
+:root { --date: 152px; --time: 104px; --count: 84px; --short: 144px; --score: 64px; }
+.trek-input { width: 100%; min-width: 0; }
+.trek-ui :is(input, textarea)::placeholder { color: var(--soft-ink); opacity: 1; }
+.is-date { width: var(--date); }
+.is-short { width: var(--short); }
+.is-amount { flex: 1 1 88px; max-width: var(--short); }
+/* A long amount makes its box wider, and what follows moves to the next line only then. */
+@supports (field-sizing: content) { .is-amount { flex-basis: auto; width: auto; min-width: 88px; field-sizing: content; } }
+.is-time { width: var(--time); }
+:is(.is-count, .is-number) { width: var(--count); }
+.is-score { width: var(--score); padding-inline: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.row > p { flex: 1 1 200px; align-self: end; padding-block: 9px; }
+/* The criteria of a candidate, as the properties of a note in Fieldnotes: the names have one width, that of the longest, and what they hold
+   begins in one line. Short ones share a line, of which only the first is in that column. */
+.props { --name: min(var(--letters) * .56em + 22px, 150px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.props .field { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); column-gap: 14px; align-items: start; }
+.props .field > * { grid-column: 2; }
+/* A name of two lines keeps its icon on the first. */
+.props .field > span:first-child { grid-column: 1; align-items: start; margin: 0; padding-block: calc((var(--control) - 1lh) / 2); font-size: 13px; line-height: 20px; }
+.props .field > span:first-child > .icon { margin-top: calc((1lh - var(--icon)) / 2); }
+.props .field > .row { column-gap: 8px; }
+.field > .row > .sub + .tick { margin-inline-start: 8px; }
+/* Tags are lower than a field, and so is the line they stand on. */
+.props > .field:has(> .row > .choices) { --control: 28px; }
+.props .fold { margin-top: -4px; margin-inline-start: calc(var(--name) + 14px); }
+.props .fold .field { display: block; }
+.props .fold .field > span:first-child { margin-bottom: 4px; padding: 0; font-size: 12px; }
+.line-of { display: flex; flex-wrap: wrap; align-items: start; gap: 12px 24px; }
+.line-of .field { flex: none; }
+.line-of .field:has(> .words) { flex: 1 1 calc(var(--name) + 124px); }
+.line-of > .field:not(:first-child), .line-of > :not(:first-child) .field { grid-template-columns: fit-content(150px) minmax(0, 1fr); }
+.line-of > .field:not(:first-child):has(> .words) { flex-basis: 170px; }
+/* Where somebody put criteria side by side, every name in the section stands above what it holds. */
+.above .field, .above .line-of .field { display: block; }
+.above .field > span:first-child, .above .line-of .field > span:first-child { margin-bottom: 4px; padding: 0; }
+.above .fold { margin-inline-start: 0; }
+/* Lines of as many criteria share their columns, as long as each column has the room that the widest on the line needs. Without that each
+   takes what it needs and a share of the rest, and what has none left goes to the next line. `--of` says how many there are. */
+.beside { --most: 152px; --gap: 16px; --share: (100% - (var(--of) - 1) * var(--gap)) / var(--of); display: flex; flex-wrap: wrap; align-items: start; gap: 12px var(--gap); }
+.props .beside:has(.choices, .is-link) { --most: 200px; }
+.props .beside:has(.is-score, .is-amount) { --most: 264px; }
+.props .beside > * { flex: 1 1 max(var(--room, 200px), min(var(--share), (100% - var(--of) * var(--most) - (var(--of) - 1) * var(--gap)) * 999)); min-width: auto; max-width: 100%; }
+/* What needs little takes little of the rest, too. */
+.beside > :has(.is-number) { --room: 128px; flex-grow: .4; }
+.beside > :has(> .tick) { --room: 112px; flex-grow: .4; }
+.beside > :has(.words, .is-date, .stars) { --room: 152px; }
+.beside > :has(.is-score, .is-amount) { --room: 264px; }
+.part .beside .is-number { flex: none; width: var(--count); }
+.beside .field > .row > span:has(> .is-number) { flex: none; white-space: nowrap; }
+.beside .field > span:first-child { overflow-wrap: break-word; }
+.beside .is-date { width: 100%; }
+.beside > div > .fold { margin-top: 8px; }
+/* A checkbox keeps its name behind it, and stands level with what the others hold, not with their names. */
+.beside:has(> * > :not(.tick, i)) > div > .tick { min-height: var(--control); margin-top: 24px; }
+.beside > div > i { display: none; }
+/* Each has the width of its words, as they are read one by one, from the start of the line. */
+.ticks { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-block: 2px; }
+.tick { --icon: 14px; position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; cursor: pointer; }
+.tick > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.tick .icon { color: var(--soft-ink); }
+.field { display: block; min-width: 0; }
+.field > span:first-child { --icon: 14px; display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--soft-ink); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.field em { display: block; margin-top: 4px; font-style: normal; font-weight: 400; }
+.field > .row > .choices { flex: 1 1 100%; min-width: 0; padding-block: 0; }
+.check { appearance: none; flex: none; margin: 0; cursor: pointer; }
+.trek-ui .check:focus-visible { border-radius: 4px; }
+/* One answer in several parts reads as a line. */
+.field > .row { align-items: center; gap: 8px; }
+.field > .row > span:not(.select, .sub) { display: inline-flex; align-items: center; gap: 8px; }
+.field > .row:has(> span:not(.select, .sub)) { column-gap: 20px; }
+.field > .row > .score-of { gap: 6px; color: var(--soft-ink); }
+.field > .row:has(> .score-of) > span { white-space: nowrap; }
+.error { display: block; margin-top: 4px; color: var(--bad); font-size: 12px; font-style: normal; }
+.trek-input[aria-invalid="true"], .title[aria-invalid="true"] { border-color: var(--bad); }
+/* Every control on a line is as high as the others, whatever the browser puts inside it. */
+.part { --control: calc(38px + var(--wide) * 4); }
+.part :is(input:not(.check), .select > *, .segmented, .stepper) { height: var(--control); }
+.part .select > .icon { height: var(--icon); }
+textarea.trek-input { display: block; field-sizing: content; min-height: calc(3lh + 18px); max-height: 12lh; resize: vertical; }
+/* It grows with what is typed, so there is nothing to pull at. */
+@supports (field-sizing: content) { textarea.trek-input { resize: none; } }
+textarea.words { min-height: var(--control); resize: none; }
+/* The arrow has room of its own beside the words, on the side where a line ends. */
+.select { position: relative; display: block; width: fit-content; min-width: var(--count); max-width: 100%; }
+.tile .select { width: auto; }
+.select > :is(select, button) { appearance: none; -webkit-appearance: none; padding-inline-end: 34px; background-image: none; text-overflow: ellipsis; cursor: pointer; }
+.select > .icon { position: absolute; top: 50%; inset-inline-end: 11px; color: var(--soft-ink); translate: 0 -50%; pointer-events: none; }
+/* One under the other, so the longest line gives the width. */
+.select > button { display: grid; align-items: center; text-align: start; }
+.select > button > * { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select > button > i { height: 0; font-style: normal; }
+.select > button > i::before, .select > i::before { content: attr(data-text); }
+.select > i { display: none; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-input, var(--bg-primary)); }
+.stepper:focus-within { border-color: var(--accent); }
+.stepper[data-wrong] { border-color: var(--bad); }
+.stepper input { flex: 1; width: 36px; height: 100%; padding: 0; border: 0; background: none; box-shadow: none; text-align: center; font-variant-numeric: tabular-nums; }
+.trek-ui .stepper input:focus-visible, .stepper input:focus-visible { outline: none; }
+.stepper button { display: grid; flex: none; place-items: center; width: 30px; height: calc(100% - 6px); margin: 3px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--text-secondary); --icon: 15px; cursor: pointer; }
+.stepper button:first-of-type { order: -1; }
+.stepper button:disabled { opacity: .3; cursor: default; }
+.typed { position: relative; display: block; }
+.typed input { padding-inline-end: 32px; font-variant-numeric: tabular-nums; }
+.typed > .icon { position: absolute; z-index: 2; top: 50%; inset-inline-end: 11px; color: var(--soft-ink); translate: 0 -50%; pointer-events: none; }
+.suggest { display: block; min-width: 0; }
+.source-field .is-short { width: 176px; }
+/* The first and the last day are one answer, so they share a frame. */
+.dates { display: flex; align-items: end; }
+.dates[data-ends="2"] .field:first-child .trek-input { border-start-end-radius: 0; border-end-end-radius: 0; }
+.dates[data-ends="2"] .field:last-child .trek-input { border-start-start-radius: 0; border-end-start-radius: 0; }
+.dates[data-ends="2"] .field:last-child { margin-inline-start: -1px; }
+.dates .trek-input:focus { position: relative; z-index: 1; }
+
+/* The criteria of a comparison, a line each: its name, its type and how it counts, in columns; the options of a choice below the name. */
+.criteria { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(4, auto); column-gap: 2px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); list-style: none; }
+.criteria > li { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; padding: 4px; border-radius: 12px; background: var(--card); }
+.criteria > li + li::before { content: ''; position: absolute; inset: 0 0 auto; border-top: 1px solid var(--line); }
+.criteria > li[data-held] { z-index: 2; box-shadow: var(--high); }
+.criteria > li[data-held]::before { content: none; }
+.criteria > li > :is(.choices, .error, .losing) { grid-column: 2 / -2; padding-inline: 9px; }
+.criteria > li > .error { margin: 0 0 4px; }
+.grip { display: grid; flex: none; place-items: center; width: 28px; height: 34px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--soft-ink); cursor: grab; touch-action: none; }
+.icon-grip { stroke-width: 2.6; }
+[data-held] .grip { cursor: grabbing; }
+/* What a line holds reads as words, and shows that it is a field once it is pointed at or typed in. */
+.part .criteria { --control: 34px; --count: 0px; }
+.trek-ui .criteria > li > .trek-input:not(:focus, [aria-invalid="true"]) { border-color: transparent; background: none; box-shadow: none; }
+.criteria > li > .trek-input { grid-row: 1; grid-column: 2; padding-inline: 32px 20px; text-overflow: ellipsis; }
+.criteria > li > .required { z-index: 1; grid-row: 1; grid-column: 2; justify-self: end; margin-inline-end: 8px; }
+/* The icon lies on the field for the name, at its start. */
+.criteria > li > .icon { --icon: 16px; position: relative; z-index: 1; grid-row: 1; grid-column: 2; margin-inline-start: 9px; color: var(--soft-ink); pointer-events: none; }
+.kinds { display: contents; }
+.part .kinds > .is-unit { width: 64px; padding-inline: 8px; color: var(--soft-ink); }
+.trek-ui .kinds > .is-unit:not(:focus) { border-color: transparent; background: none; box-shadow: none; }
+.trek-ui .criteria .select > .trek-input:not([aria-expanded="true"]) { border-color: transparent; background-color: transparent; box-shadow: none; }
+.criteria .select > :is(.trek-input, i) { padding-inline: 6px 23px; color: var(--soft-ink); }
+.criteria .select > .icon { inset-inline-end: 5px; }
+/* The arrow follows the word that is chosen, as there is no box to put it at the end of. */
+.criteria .select > button > i { display: none; }
+/* A list of the system is as wide as its longest line, so the word itself gives the width. */
+.criteria .select > i { display: block; border: 1px solid transparent; font-style: normal; white-space: nowrap; visibility: hidden; }
+.criteria .select > select { position: absolute; inset: 0; }
+.criteria .remove { grid-row: 1; grid-column: -2; width: 34px; height: 34px; color: var(--soft-ink); }
+.choices { --tag: 28px; padding-block: 2px 8px; }
+.choices > ul { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* Without a line of text around it, what is in there keeps its own height. */
+.choices > ul > li { display: flex; }
+.choices em { display: block; margin-top: 6px; font-style: normal; }
+.option { max-width: 100%; min-height: var(--tag); border-radius: 14px; transition: background-color 150ms ease, color 150ms ease; }
+.option[data-held] { z-index: 2; box-shadow: var(--high); }
+.option button { border: 0; background: none; }
+.word { min-width: 0; padding: 3px 0 3px 11px; border-radius: 14px; overflow-wrap: anywhere; text-align: start; cursor: grab; }
+[dir="rtl"] .word { padding: 3px 11px 3px 0; }
+.off { display: grid; flex: none; place-items: center; width: 26px; padding: 0; border-radius: 14px; color: var(--soft-ink); --icon: 13px; cursor: pointer; }
+.option:has(.off:focus-visible) { background: var(--bad-soft); color: var(--bad); }
+.part :is(.option, .another) input { display: block; min-width: 0; max-width: 100%; height: var(--tag); padding: 0 11px; border: 1px solid var(--accent); border-radius: 14px; background: var(--card); color: var(--ink); font: inherit; }
+.another { flex: 0 1 auto; max-width: 100%; }
+.part .another input { width: 128px; border: 1px dashed color-mix(in oklch, var(--text-primary) 26%, transparent); background: none; }
+@supports (field-sizing: content) { .part :is(.option, .another) input { width: auto; field-sizing: content; } .part .another input { min-width: 96px; } }
+.part .another input:focus { border: 1px solid var(--accent); }
+.part .another input[aria-invalid="true"] { border-color: var(--bad); }
+.trek-ui :is(.option, .another) input:focus-visible { border-radius: 14px; outline: none; }
+.trek-ui :is(.word, .off):focus-visible { border-radius: 14px; outline-offset: 0; }
+.losing { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding-bottom: 8px; color: var(--bad); font-size: 12px; }
+.losing .link { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+/* Those of one line are tied together at the start. */
+.criteria[hidden] { display: none; }
+.criteria > li[data-shared]::after { content: ''; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: color-mix(in oklch, var(--accent) 70%, transparent); pointer-events: none; }
+.criteria > li[data-shared="first"]::after { top: 7px; border-start-end-radius: 3px; }
+.criteria > li[data-shared="last"]::after { bottom: 7px; border-end-end-radius: 3px; }
+/* The same criteria on the lines of the form. While one is carried everything else stays where it is, and what would become of it shows as
+   a bar: across, for a line of its own, or beside those it would join. */
+.aim { position: relative; text-wrap: pretty; }
+.aim > strong { position: absolute; inset: 0; overflow: hidden; color: var(--accent); font-weight: 600; }
+.aim:has(> strong) > span { visibility: hidden; }
+/* What is carried past the side is no reason to scroll there. */
+.body:has([data-held]) { overflow-x: hidden; }
+.lines { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); list-style: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.lines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 12px 7px 7px; }
+.lines > li + li { border-top: 1px solid var(--line); }
+.lines > li > .sub { min-width: 2.2em; text-align: end; }
+.lines > [data-shared] > .sub { color: var(--accent); font-weight: 600; }
+.lines > [data-onto] { background: color-mix(in oklch, var(--accent) 10%, transparent); }
+.lines > [data-gap] { background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / 100% 3px; }
+.lines > [data-gap="after"] { background-position: 0 100%; }
+.slots { display: flex; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.slot { position: relative; display: block; flex: 1 1 auto; min-width: 0; max-width: 100%; border-radius: 9px; }
+.slot > span { display: block; border-radius: 9px; }
+.slot .kind { width: 100%; min-height: 32px; height: auto; gap: 7px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); text-align: start; overflow-wrap: anywhere; cursor: grab; --icon: 15px; }
+.slot .kind .icon { color: var(--soft-ink); }
+.slot .kind > span { min-width: 0; }
+[data-shared] > .slots .kind { border-color: color-mix(in oklch, var(--accent) 45%, transparent); }
+.slot[data-held] { z-index: 2; outline: 1px dashed color-mix(in oklch, var(--text-primary) 30%, transparent); outline-offset: -1px; }
+.slot[data-held] > span { width: fit-content; margin-inline: 0; margin-right: auto; box-shadow: var(--high); }
+.slot[data-held] .kind { cursor: grabbing; }
+.slot[data-mark]::before { content: ''; position: absolute; z-index: 1; inset-block: 0; inset-inline-start: -6px; width: 3px; border-radius: 2px; background: var(--accent); }
+.slot[data-mark="after"]::before { inset-inline: auto -6px; }
+/* The line another one is added on: its sign below the grips, its words below the names. */
+.adding { min-width: 0; }
+.adding > * { grid-column: 1 / -1; }
+.adding > :is(.sub, .offers) { margin-inline: 39px 9px; padding-bottom: 6px; font-style: normal; }
+.add { display: flex; align-items: center; border-radius: 9px; cursor: text; }
+.add .icon { box-sizing: content-box; width: 15px; padding-inline: 6.5px; color: var(--soft-ink); }
+.add input { flex: 1; min-width: 0; margin-inline-start: 2px; padding: 0 9px; border: 0; background: none; color: inherit; font: inherit; }
+.trek-ui .add input:focus-visible, .add input:focus-visible { outline: none; }
+.adding:focus-within .add { background: color-mix(in oklch, var(--text-primary) 5%, transparent); }
+.adding:focus-within .add .icon { color: var(--accent); }
+/* Where a line has no room for all of it, type and the rest go below the name. */
+@container (max-width: 500px) {
+  /* The name of a criterion goes above what it holds, which then has the whole width. Of the short ones two share a line; an odd one has
+     the first line for itself, so none of them stands alone beside an empty half. */
+  .props { row-gap: 14px; }
+  .props .field, .line-of > .field:not(:first-child), .line-of > :not(:first-child) .field { grid-template-columns: minmax(0, 1fr); }
+  .props .field > * { grid-column: 1; }
+  .props .field > span:first-child { margin-bottom: 6px; padding: 0; }
+  .props .fold { margin-inline-start: 0; }
+  .line-of { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 14px 12px; }
+  .line-of > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  .line-of .field > .row, .line-of .field > .row > span:not(.select) { display: flex; }
+  .line-of .field > .row > span:not(.select) { flex: 1; }
+  .line-of .is-number { flex: 1; width: 0; }
+  .line-of .is-date { width: 100%; }
+  .stars[role="slider"] { width: min(100%, 220px); }
+  .stars[role="slider"] i { flex: 1; width: auto; }
+  .ticks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* There, what does not fit beside the others on one line has a line of its own. */
+  .props .beside { --gap: 12px; align-items: end; }
+  .props .beside > * { flex: 1 1 calc(var(--share)); min-width: fit-content; }
+  .beside:has(> * > :not(.tick, i)) > div > .tick { margin-top: 0; }
+  .beside .words { width: 0; min-width: 100%; }
+  .beside > div > i { display: block; height: 0; overflow: hidden; padding-inline: 16px; }
+  .beside > div > i::before { content: attr(data-text); }
+  .criteria { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .criteria .kinds { display: flex; flex-wrap: wrap; grid-row: 2; grid-column: 2 / -1; }
+  .criteria > li:not(.adding) > .choices { grid-column: 2 / -1; }
+}
+.with-button { display: flex; gap: 8px; }
+.with-button .trek-btn { flex: none; min-height: var(--control); padding-block: 0; }
+.with-button > .square { width: var(--control); padding: 0; }
+.trek-btn[aria-busy="true"] .icon { opacity: .4; }
+/* A bar on top of the buttons, which comes up over the form and leaves that as it is. */
+.drawer { --bar: 40px; position: relative; z-index: 3; flex: none; height: var(--bar); }
+.panel-up { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; background: var(--drawer, var(--raised)); transition: box-shadow 200ms ease; }
+.drawer[data-open] .panel-up { box-shadow: 0 -14px 34px -10px color-mix(in oklch, var(--shade) 26%, transparent); }
+.drawer + footer { position: relative; z-index: 4; }
+.pull { position: relative; display: flex; flex: none; align-items: center; gap: 12px; height: calc(var(--bar) - 1px); padding: 5px var(--side) 0; color: var(--soft-ink); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pull:active { cursor: grabbing; }
+/* What it is pulled by. */
+.pull::before { content: ''; position: absolute; top: 5px; left: 50%; width: 34px; height: 4px; border-radius: 2px; background: color-mix(in oklch, var(--text-primary) 22%, transparent); translate: -50% 0; }
+.pull button { display: flex; flex: none; align-items: center; gap: 7px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 13px; font-weight: 600; cursor: inherit; }
+/* All of the bar is the button. */
+.pull button::after { content: ''; position: absolute; inset: 0; border-radius: 13px 13px 0 0; }
+.trek-ui .pull button:focus-visible, .pull button:focus-visible { outline: none; }
+.pull button:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -3px; }
+.pull .icon { flex: none; --icon: 15px; }
+.pull > .icon-up { margin-inline-start: auto; transition: rotate 180ms var(--trek-ease-quint); }
+.drawer[data-open] .icon-up { rotate: 180deg; }
+.says { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.says > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.says .chip { flex: 0 1 auto; padding-block: 2px; border-radius: 9px; }
+.says > span:last-child:not(.chip) { flex: 1 1 0; }
+.inside { overflow: hidden; }
+/* Never higher than the form it lies on, so the name stays in sight. */
+.inside > div { max-height: min(60vh, 420px); padding: 4px var(--side) 14px; overflow-y: auto; overscroll-behavior: contain; }
+.reader { background: none; border: 0; padding: 0; }
+.reader .with-button { align-items: flex-start; }
+/* It is always there, so that it is heard as soon as it changes, and takes no room while it is empty. */
+.outcome { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.outcome:empty { position: absolute; }
+.outcome .chip { padding-block: 3px; border-radius: 9px; font-size: 12px; }
+:is(.outcome, .help) .link { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+/* What was found, under the search as in TREK's own form. */
+.found { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.found ul { max-height: 280px; padding: 5px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.found button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 9px; border: 0; border-radius: 7px; background: none; text-align: start; cursor: pointer; }
+.found button > span:first-child { flex: 1; min-width: 0; }
+.found :is(b, .sub) { display: block; overflow-wrap: anywhere; }
+.found .chip { flex: none; color: var(--soft-ink); font-weight: 400; }
+.found > p { padding: 6px 14px; border-top: 1px solid var(--line); font-size: 11px; }
+.halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fold { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+.fold > button { display: flex; align-items: center; gap: 8px; justify-self: start; max-width: 100%; min-height: 32px; margin: -4px -8px; padding: 4px 8px; border: 0; border-radius: 9px; background: none; font-size: 12px; font-weight: 500; text-align: start; cursor: pointer; }
+.fold .icon { color: var(--soft-ink); }
+.part .segmented { width: fit-content; border-radius: 10px; }
+.part .segmented > div { height: 100%; }
+.part .segmented > div > button { min-height: 0; border-radius: 7px; }
+.part .segmented i { border-radius: 7px; }
+/* Safari on iOS gives these a width and a height of their own. */
+input:is([type="date"], [type="time"]) { appearance: none; -webkit-appearance: none; }
+input::-webkit-date-and-time-value { text-align: start; }
+
+.tiles { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tile { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.tile[data-held] { z-index: 2; }
+.tile[data-held] .shot { box-shadow: var(--high); scale: 1.04; }
+.shot { position: relative; overflow: hidden; aspect-ratio: 4 / 3; border-radius: 10px; background: var(--quiet); transition: scale 150ms ease, box-shadow 150ms ease; }
+.shot > img { display: block; width: 100%; height: 100%; object-fit: cover; cursor: grab; }
+.shot > .chip { inset-inline: 8px auto; background: rgba(0, 0, 0, .6); color: #fff; pointer-events: none; }
+.shot > .sub { position: absolute; inset: 0; display: grid; place-items: center; }
+.shot progress { appearance: none; -webkit-appearance: none; position: absolute; inset: auto 8px 8px; width: calc(100% - 16px); height: 5px; border: 0; border-radius: 99px; background: linear-gradient(#fff, #fff) 0 / calc(var(--share) * 100%) 100% no-repeat rgba(0, 0, 0, .5); }
+[dir="rtl"] .shot progress { background-position: 100%; }
+.shot progress::-webkit-progress-bar { background: none; }
+.shot progress::-webkit-progress-value { background: none; }
+.shot progress::-moz-progress-bar { background: none; }
+.tile[data-state="sending"] img { opacity: .6; }
+.again { position: absolute; inset: auto 6px 6px; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: var(--bad-soft); background-image: linear-gradient(var(--raised), var(--raised)); color: var(--bad); font-size: 12px; font-weight: 600; cursor: pointer; }
+.more > button { display: grid; place-content: center; justify-items: center; gap: 4px; width: 100%; min-height: 74px; aspect-ratio: 4 / 3; padding: 8px; border: 1.5px dashed color-mix(in oklch, var(--text-primary) 26%, transparent); border-radius: 10px; background: none; cursor: pointer; }
+.more:only-child { grid-column: 1 / -1; }
+.more:only-child > button { aspect-ratio: auto; }
+.help { color: var(--soft-ink); font-size: 12px; }
+.help > summary { min-height: 28px; font-size: 13px; font-weight: 500; }
+.help details > summary { min-height: 24px; margin-block: -3px; }
+:is(.score, .help) summary::-webkit-details-marker { display: none; }
+.help p { margin-top: 8px; }
+.help ol { display: grid; gap: 10px; margin: 10px 0 0; padding-inline-start: 20px; }
+.help a { cursor: grab; }
+.help .cases { gap: 8px; margin-top: 8px; list-style: parens; }
+.help details ol { padding-inline-start: 19px; list-style: ''; counter-reset: step; }
+/* The circled digits of a font are too small to read at this size. */
+.help details li::before { content: counter(step); counter-increment: step; display: inline-block; width: 14px; margin-inline: -19px 5px; border: 1px solid; border-radius: 50%; font-size: 10px; line-height: 12px; text-align: center; vertical-align: 1px; }
+.help details p { padding-inline-start: 19px; }
+.help [role="status"] { margin-inline-start: 4px; }
+.help .bad { color: var(--bad); }
+@counter-style parens { system: extends decimal; suffix: ') '; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-primary); }
+.facts dt { color: var(--soft-ink); }
+.facts dd { overflow-wrap: anywhere; }
+.warnings { padding-block: 10px; padding-inline: 30px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); }
+p.warnings { padding-inline: 14px; }
+
+@media (hover: hover) {
+  .link:hover { color: var(--ink); text-decoration: underline; }
+  .bar .link:hover { background: var(--bg-hover); text-decoration: none; }
+  .round:hover:not(:disabled, .quiet, .file, .danger, .home, .acts > *, .shot > *), .tool:hover:not([aria-pressed="true"], .quiet, .file, .danger), .menu > button:hover, .kind:hover, .grip:hover, .criteria .select > .trek-input:hover, .kinds > .is-unit:hover:not(:focus), .criteria > li > .trek-input:hover:not(:focus), .stepper button:hover:not(:disabled), :is(.days, .months) button:hover:not(:disabled, [aria-pressed="true"], [data-within]) { background: var(--bg-hover); }
+  .criteria .remove:hover { background: var(--bad-soft); color: var(--bad); }
+  /* The whole tag that would go, as in Fieldnotes. */
+  button.chip.hue:not([aria-pressed="true"]):hover { background: color-mix(in oklch, var(--chip) 12%, var(--card)); }
+  .tick:hover > .check:not(:checked) { background: var(--bg-hover); }
+  .stars[role="slider"] i:not([data-lit]):is(:hover, :has(~ i:hover)) { color: var(--star); }
+  .option:has(.off:hover) { background: var(--bad-soft); color: var(--bad); }
+  /* The tint lies on the button's own colour. */
+  :is(:is(.tool, .round):is(.quiet, .file, .danger, .home):hover:not(:disabled), :is(.rise > .acts, .shot) > .round:hover .icon) { background-image: linear-gradient(var(--bg-hover), var(--bg-hover)); }
+  .board:not([data-dragging]) .basket:hover .bin { background-image: linear-gradient(var(--bg-hover), var(--bg-hover)); }
+  .types button:hover, .fold > button:hover, .found button:hover, .more > button:hover, .mends:hover::before { background-color: var(--bg-hover); }
+  .mends:not(:hover) > .mend:not(:focus-visible) { opacity: 0; }
+  .mend:hover { color: var(--ink); }
+  /* Without a pointer on the card its arrows would only cover the picture. */
+  .picturebar .turn:not(:focus-visible) { opacity: 0; transition: opacity 150ms ease; }
+  .card:hover .picturebar .turn { opacity: 1; }
+  .types button:hover .stack i:nth-child(1) { transform: translateX(-19px) rotate(-13deg) scale(.94); }
+  .types button:hover .stack i:nth-child(2) { transform: translateX(19px) rotate(13deg) scale(.94); }
+  .segmented button:hover { color: var(--text-primary); }
+  .card[data-shape="grid"]:not([data-picked]) .rise:hover { translate: 0 -6px; }
+  .card[data-shape="grid"]:not([data-picked]) .rise:hover .face { box-shadow: var(--high); }
+  .unset:hover { color: var(--ink); border-color: currentColor; }
+}
+@media (hover: none) {
+  .picturebar .turn { display: none; }
+  /* One in every row: there to be found, not to be read. */
+  .mend { --icon: 13px; background: none; color: color-mix(in oklch, var(--soft-ink) 75%, transparent); }
+  .rows > .mends { padding-inline-end: 24px; }
+}
+/* A finger gets 44px everywhere, whatever the width of the window. */
+@media (pointer: coarse) {
+  .slide { height: 44px; }
+  .fold > button, .again { min-height: 44px; }
+  /* Room for the last fields to move above the keyboard. */
+  dialog:has(.body :is(input:not([type="date"], [type="time"]), textarea):focus) .body { padding-bottom: 45vh; }
+  .inside:has(:is(input, textarea):focus) > div { max-height: 75vh; padding-bottom: 45vh; }
+  .round, .link, .unset:not(.pictures), .tool { position: relative; }
+  /* And the space around it. */
+  .tick::after { content: ''; position: absolute; inset-block: min(0px, (100% - 44px) / 2); inset-inline: -8px; }
+  .ticks { row-gap: 16px; }
+  .round::after, .link::after, .unset::after, .tool::after { content: ''; position: absolute; inset-inline: min(0px, (100% - 44px) / 2); inset-block: min(0px, (100% - 44px) / 2); }
+}
+
+[data-form-factor="phone"] body { font-size: 14px; }
+[data-form-factor="phone"] :is(.page, .intro) { --side: 12px; padding-block: 18px 12px; }
+[data-form-factor="phone"] .panel { padding: 0; }
+[data-form-factor="phone"] .trek-card.toolbar { padding: 8px; }
+[data-form-factor="phone"] .tabs { flex: 1 1 100%; }
+[data-form-factor="phone"] .tabs h2 { flex: 1; font-size: 15px; }
+[data-form-factor="phone"] .tabs .segmented { flex: 1; }
+[data-form-factor="phone"] .toolfacts { flex: 1 1 100%; padding-inline-start: 10px; }
+/* The switch of prices has a line of its own where the words are too long for one. */
+[data-form-factor="phone"] .actions { flex: 1 1 100%; flex-wrap: wrap; row-gap: 8px; }
+[data-form-factor="phone"] .actions .segmented { flex: 1 1 auto; }
+[data-form-factor="phone"] .actions .segmented button { padding-inline: 12px; }
+[data-form-factor="phone"] .actions .trek-btn { flex: 1; min-height: 44px; }
+[data-form-factor="phone"] .sort { min-height: 44px; }
+[data-form-factor="phone"] .segmented button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; }
+[data-form-factor="phone"] :is(.links, .name, .myscore, .facts-side, .more, .groups) .link { min-height: 44px; }
+[data-form-factor="phone"] .myscore .link { min-width: 44px; }
+/* On the narrowest a name of two words needs more of the line. */
+@media (max-width: 340px) { .groups section > ul { grid-template-columns: minmax(min-content, 4fr) minmax(0, 5fr) var(--mend, auto); column-gap: 6px; } }
+/* Too close together for a finger: they show which picture it is, and a swipe over the picture turns it. */
+[data-form-factor="phone"] .picturebar .spots { pointer-events: none; }
+[data-form-factor="phone"] .links .link { font-size: 13px; }
+[data-form-factor="phone"] .slide { height: 44px; }
+[data-form-factor="phone"] :is(.menu > button, .unset) { min-height: 44px; font-size: 14px; }
+[data-form-factor="phone"] .types { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 0; margin-inline: -12px; }
+[data-form-factor="phone"] .types button { padding-inline: 0; }
+[data-form-factor="phone"] .types strong { font-size: 13px; }
+[data-form-factor="phone"] .start { margin-block: 28px; }
+[data-form-factor="phone"] .bar { gap: 2px; padding: 0 12px; }
+[data-form-factor="phone"] :is(.tool, .bar .link, .bar .trek-btn, .selection .trek-btn) { min-height: 44px; }
+[data-form-factor="phone"] .tool { padding: 0 8px; font-size: 13px; }
+[data-form-factor="phone"] .tool.back { margin-inline-start: -6px; }
+[data-form-factor="phone"] .notices > div { inset-block-start: 56px; padding: 0 8px; }
+[data-form-factor="phone"] .notice button { min-height: 44px; margin-block: -5px; }
+[data-form-factor="phone"] .basket { --corner: 16px; }
+/* The actions of a selection take its place, until a card is dragged. */
+[data-form-factor="phone"] :is(.board[data-picked]:not([data-dragging]) .basket, .board[data-dragging] .selection) { visibility: hidden; }
+[data-form-factor="phone"] .selection { left: 12px; right: 12px; bottom: 12px; gap: 6px; padding-inline: 14px 7px; min-height: 60px; translate: none; }
+[data-form-factor="phone"] .selection .grow { margin-inline-end: 6px; }
+[data-form-factor="phone"] .selection .tool { padding: 0 12px; }
+
+[data-form-factor="phone"] :is([data-shape="grid"], [data-shape="archived"]) .info { padding: 0 9px; }
+[data-form-factor="phone"] :is([data-shape="grid"], [data-shape="archived"]) .brief { gap: 3px; font-size: 11px; }
+[data-form-factor="phone"] :is([data-shape="grid"], [data-shape="archived"]) .brief :is(.price, b) { font-size: 13px; letter-spacing: -.02em; }
+/* On a phone the stack goes up and down. */
+[data-form-factor="phone"] .card:is([data-shape="open"], [data-shape="stack"]) .hit { touch-action: none; }
+[data-form-factor="phone"] .leaf { display: block; overscroll-behavior: contain; }
+[data-form-factor="phone"] .leaf > div { width: 100cqi; padding: 12px 20px; }
+[data-form-factor="phone"] .score-side { padding-top: 0; border: 0; }
+[data-form-factor="phone"] :is(.score-side, .dock) .choose { min-height: 44px; }
+/* A finger has 44px for each, and sees a smaller circle in it. */
+[data-form-factor="phone"] :is(.rise > .acts, .shot > .round) { --press: 44px; }
+[data-form-factor="phone"] .taken .link { min-height: 44px; }
+[data-form-factor="phone"] .meta { inset: auto 12px 6px; gap: 0; }
+[data-form-factor="phone"] .meta :is(.link, .tool) { min-height: 44px; font-size: 12px; }
+[data-form-factor="phone"] .meta .acts { gap: 8px; }
+[data-form-factor="phone"] dialog { width: 100vw; max-width: none; max-height: 92vh; margin: auto 0 0; border: 1px solid var(--m-shbr, var(--line)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; background: var(--m-sheetop, var(--bg-secondary)); animation: sheet-in 280ms var(--trek-ease-quint); }
+[data-form-factor="phone"] dialog.leaving { animation: sheet-out 160ms ease-in forwards; }
+[data-form-factor="phone"] dialog > form { --side: 16px; }
+[data-form-factor="phone"] dialog header { gap: 12px; padding: 14px 16px 12px; }
+[data-form-factor="phone"] .title { min-height: 44px; margin-block: -6px; padding-block: 8px 6px; }
+[data-form-factor="phone"] dialog .body { padding-block: 12px 16px; }
+[data-form-factor="phone"] dialog footer { padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); }
+[data-form-factor="phone"] .drawer { --bar: 48px; --drawer: var(--m-sheetop, var(--bg-secondary)); }
+[data-form-factor="phone"] .pull button { font-size: 14px; }
+[data-form-factor="phone"] dialog footer :is(.sub, .grow:empty) { display: none; }
+[data-form-factor="phone"] dialog footer .trek-btn { flex: 1; }
+[data-form-factor="phone"] dialog .link { min-height: 44px; }
+/* A form on a phone is laid out by its width, not by what goes in: a line holds one control, or two of the same width. */
+[data-form-factor="phone"] dialog { --short: 100%; --count: 92px; }
+[data-form-factor="phone"] .part :is(.row, .field > .row) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; }
+[data-form-factor="phone"] .part .row > :is(.dates, .segmented, p, .field:has(> .segmented, > .words), .field:only-child, .source, .stars, .tick) { grid-column: 1 / -1; }
+[data-form-factor="phone"] .part .row > .select:has(+ .segmented) { width: 100%; }
+[data-form-factor="phone"] .field > .row { gap: 8px 12px; }
+/* A field that shares its line has no second one to leave room for. */
+[data-form-factor="phone"] .line-of .field > .row { grid-template-columns: minmax(0, 1fr); }
+[data-form-factor="phone"] .part .row > .choices { grid-column: 1 / -1; }
+[data-form-factor="phone"] button.chip.hue { border-radius: 18px; font-size: 14px; }
+[data-form-factor="phone"] .check { --box: 22px; --tick: 8px; }
+[data-form-factor="phone"] .field > .row > span:not(.select, .sub) { display: flex; gap: 8px; }
+[data-form-factor="phone"] .field > .row > span > .segmented { flex: 1; }
+[data-form-factor="phone"] .source .source-field { flex: 1; }
+[data-form-factor="phone"] .source-field button { display: flex; }
+[data-form-factor="phone"] .source-field .site > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-form-factor="phone"] .is-score { flex: 1; width: 0; padding-inline: 4px; }
+[data-form-factor="phone"] .is-score::placeholder { font-size: 14px; }
+[data-form-factor="phone"] .part :is(.select, .stepper, .segmented, .is-date, .is-time, .is-amount) { width: 100%; max-width: none; }
+[data-form-factor="phone"] .part .segmented button { padding: 0 8px; }
+/* What lies around its buttons comes on top of their height. */
+[data-form-factor="phone"] .part .segmented { height: calc(var(--control) + 8px); }
+[data-form-factor="phone"] .stepper { display: flex; }
+[data-form-factor="phone"] .stepper button { position: relative; width: 40px; }
+[data-form-factor="phone"] .stepper button::after { content: ''; position: absolute; inset: -4px -3px; }
+[data-form-factor="phone"] .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+[data-form-factor="phone"] .dates .bounds { grid-column: 1 / -1; margin: -6px 0 0; padding: 0; border: 0; }
+[data-form-factor="phone"] .dates[data-ends="1"] { grid-template-columns: minmax(0, 1fr); }
+[data-form-factor="phone"] .dates[data-ends="2"] .field .trek-input { margin: 0; border-radius: 10px; }
+[data-form-factor="phone"] .offers { display: flex; gap: 6px; margin-block: 4px -4px; padding-block: 4px; overflow-x: auto; scrollbar-width: none; }
+[data-form-factor="phone"] .offers .unset { position: relative; flex: none; min-height: 36px; padding-inline: 11px; line-height: 1.4; }
+[data-form-factor="phone"] .offers .unset::after { content: ''; position: absolute; inset: -5px 0; }
+[data-form-factor="phone"] .props .field > .row:has(> .is-amount) { display: flex; flex-wrap: wrap; align-items: center; }
+[data-form-factor="phone"] .props .field > .row > .is-amount { flex: 1; width: auto; }
+[data-form-factor="phone"] .props .field > .row > .select { width: auto; }
+[data-form-factor="phone"] .props .field > .row > .tick { flex-basis: 100%; margin: 0; }
+[data-form-factor="phone"] :is(.tick, .fold > button, .found button) { min-height: 44px; }
+[data-form-factor="phone"] .tick { font-size: 14px; }
+[data-form-factor="phone"] .found button { padding-block: 9px; }
+[data-form-factor="phone"] .ticks { gap: 0 16px; }
+[data-form-factor="phone"] .outcome .link { min-height: 44px; }
+[data-form-factor="phone"] .is-date::-webkit-calendar-picker-indicator { margin-inline-start: 0; }
+[data-form-factor="phone"] :is(.grip, .criteria .remove) { width: 44px; height: 44px; }
+[data-form-factor="phone"] .part .criteria { --control: 44px; }
+[data-form-factor="phone"] .part .head .segmented { width: auto; height: auto; margin-block: -7px; }
+[data-form-factor="phone"] .head .segmented button { position: relative; min-height: 36px; padding: 0 14px; }
+[data-form-factor="phone"] .head .segmented button::after { content: ''; position: absolute; inset: -4px 0; }
+/* With the state of a line above it, its criteria have the whole width. */
+[data-form-factor="phone"] .lines > li { padding: 8px; }
+[data-form-factor="phone"] .slot .kind { min-height: 44px; font-size: 14px; }
+[data-form-factor="phone"] .menu:has([role="menuitemradio"]) > button { min-height: 44px; }
+[data-form-factor="phone"] .criteria .select { width: auto; }
+[data-form-factor="phone"] .criteria > li { padding-block: 2px; }
+[data-form-factor="phone"] .criteria .select > :is(.trek-input, i) { padding-inline: 8px 18px; font-size: 13px; }
+[data-form-factor="phone"] .criteria .select > .icon { inset-inline-end: 1px; }
+[data-form-factor="phone"] .kinds > .is-unit::placeholder { font-size: 13px; }
+/* Tags keep the distance that gives each of them 44px. */
+[data-form-factor="phone"] .choices { --tag: 36px; padding-block: 4px 12px; }
+[data-form-factor="phone"] .choices > ul { gap: 8px; }
+[data-form-factor="phone"] .option { border-radius: 18px; font-size: 14px; }
+[data-form-factor="phone"] .option button { position: relative; }
+[data-form-factor="phone"] .option button::after { content: ''; position: absolute; inset: -5px 0; }
+[data-form-factor="phone"] .off { width: 44px; }
+[data-form-factor="phone"] .word { min-width: 44px; }
+[data-form-factor="phone"] .another label { display: block; margin-block: -4px; padding-block: 4px; }
+/* With 16px a phone does not zoom in; until something is typed it reads as the tags do. */
+[data-form-factor="phone"] :is(.option, .another) input { border-radius: 18px; font-size: 16px; }
+[data-form-factor="phone"] .another input::placeholder { font-size: 14px; }
+[data-form-factor="phone"] .adding > :is(.sub, .offers) { margin-inline: 55px 9px; }
+[data-form-factor="phone"] .adding .offers { flex-wrap: wrap; gap: 8px; margin-block: 0; padding-block: 0 10px; overflow: visible; }
+[data-form-factor="phone"] .add .icon { padding-inline: 14.5px; }
+[data-form-factor="phone"] .add input { font-size: 16px; }
+[data-form-factor="phone"] dialog footer > .round { border-radius: 12px; }
+/* The search stays on top, above the keyboard; the list below it scrolls clear of that. */
+[data-form-factor="phone"] dialog.sheet { height: 82vh; }
+[data-form-factor="phone"] .sheet h2 { flex: 1; font-size: 17px; }
+[data-form-factor="phone"] .sheet header { border: 0; background: none; }
+[data-form-factor="phone"] .sheet .search { margin: 0 16px 8px; }
+[data-form-factor="phone"] .sheet .search input { height: 44px; border-radius: 12px; font-size: 16px; }
+[data-form-factor="phone"] .sheet .options { padding: 0 0 calc(12px + env(safe-area-inset-bottom)); padding-inline-start: 16px; }
+[data-form-factor="phone"] .sheet:has(input:focus) .options { padding-bottom: 45vh; }
+[data-form-factor="phone"] .sheet .options > div { width: calc(100vw - 32px); }
+[data-form-factor="phone"] .sheet [role="option"] { min-height: 48px; border-radius: 10px; font-size: 15px; }
+/* A few short lines, so that what is likely needs no scrolling. */
+[data-form-factor="phone"] .sheet [role="group"] [role="option"] { min-height: 44px; }
+[data-form-factor="phone"] .sheet .options p { font-size: 12px; }
+[data-form-factor="phone"] .sheet .logo { width: 22px; height: 22px; }
+@media (max-height: 760px) { [data-form-factor="phone"] dialog.sheet:has(.logo) { height: 92vh; } }
+[data-form-factor="phone"] .sheet .options .sub { font-size: 13px; }
+[data-form-factor="phone"] .part { --control: 44px; }
+/* iOS moves the page up along with the field, so its name needs room below the edge. */
+[data-form-factor="phone"] dialog :is(.field, .tile, .criteria > li) { scroll-margin-top: 56px; }
+
+/* The pictures in full, over everything. Dark in both themes, so nothing competes with them. */
+dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; background: rgba(12, 12, 14, .94); color: #fff; box-shadow: none; animation-name: fade-in; }
+dialog.viewer.leaving { animation-name: fade-out; }
+.slides { display: flex; flex: 1; min-height: 0; overflow: auto hidden; overscroll-behavior: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.slides > div { display: grid; flex: 0 0 100%; place-items: center; scroll-snap-align: start; scroll-snap-stop: always; }
+.slides span { position: relative; width: min(100vw - var(--beside) * 2, (100dvh - 104px) * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h); --beside: 64px; }
+.slides img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.viewer .round { position: absolute; background: rgba(255, 255, 255, .14); color: #fff; }
+.viewer .shut { top: 8px; inset-inline-end: 12px; border-radius: 50%; }
+.viewer .turn { box-shadow: none; }
+.viewer p { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 20px calc(16px + env(safe-area-inset-bottom)); }
+.viewer .tag { position: static; justify-self: start; max-width: 100%; background: rgba(255, 255, 255, .16); }
+.viewer p > :last-child { grid-column: 2; }
+dialog.viewer .round:focus-visible { border-radius: 50%; outline-color: #fff; }
+[data-form-factor="phone"] .slides span { --beside: 0px; }
+[data-form-factor="phone"] .viewer .turn { display: none; }
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes popover-in { from { opacity: 0; transform: scale(.96) translateY(-3px); } }
+@keyframes dialog-in { from { opacity: 0; transform: scale(.96); } }
+@keyframes dialog-out { to { opacity: 0; transform: scale(.98); } }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+@keyframes sheet-out { to { transform: translateY(100%); } }
+@keyframes notice-in { from { opacity: 0; translate: 0 -8px; } }
+@media (prefers-reduced-motion: reduce) {
+  .menu, .notice, dialog, [data-form-factor="phone"] dialog { animation-name: fade-in; }
+  dialog.leaving, [data-form-factor="phone"] dialog.leaving { animation-name: fade-out; }
+  .segmented i, .strip, .rise, .pile i, .bin, .lid, .stack i,
+  :is(.fold, summary, .kind) .icon-down, .pull > .icon-up, .panel-up { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .notice { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  dialog::backdrop, [data-theme="dark"] dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+/* The colours of the system take the place of these, so a full star is one in the colour of text. */
+@media (forced-colors: active) {
+  :root, [data-theme="dark"] { --lit: CanvasText; }
+  .ring circle:first-child { opacity: .35; }
+  .lines > [data-gap], .slot[data-mark]::before, .criteria > [data-shared]::after { forced-color-adjust: none; --accent: Highlight; }
+  .check:checked, .box[data-on] { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+}
+@media (prefers-contrast: more) {
+  :root, [data-theme="dark"], [data-form-factor="phone"] { --soft-ink: var(--text-secondary); --line: color-mix(in oklch, var(--text-primary) 40%, transparent); }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "trek-cairn-workspace",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "check": "tsc --noEmit",
+    "pack": "npm run build && node scripts/pack.cjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@fontsource/poppins": "^5.3.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.25.0",
+    "jsdom": "^27.0.0",
+    "trek-plugin-sdk": "1.7.0",
+    "typescript": "^5.9.0"
+  }
+}

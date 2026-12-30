@@ -1,0 +1,215 @@
+import { useEffect, useRef, useState } from 'react';
+import { composing, Field, Icon, Input, Row, Section, tip, Words } from './ui';
+import { isLink } from './shared-place';
+import { language, t } from './i18n';
+import { inNaver, pointOf } from './maps';
+import { LENGTHS } from '../shared/values.cjs';
+import { post, type FoundPlace } from './api';
+
+type Name = 'address' | 'lat' | 'lng' | 'website';
+// `naver`: what to look for there instead, where that is likely to help. `address`: that of the place chosen, where another one stays.
+type Search = { places: FoundPlace[]; note: string; naver?: string; address?: string };
+
+const CREDITS = { trek: 'Overture Maps Foundation', osm: '© OpenStreetMap contributors', amap: '高德地图' };
+const nameOf = (source: FoundPlace['source']) => ({ trek: 'TREK', osm: 'OpenStreetMap', amap: t('高德地图', '高德地图 Amap') })[source];
+
+// The search and the fields of TREK's own place form, PlaceFormModal.tsx and PlaceFormLocation.tsx in TREK 5.3.1.
+export function PlaceField({
+  trip,
+  comparisonId,
+  fields,
+  problems,
+  sought,
+  onChange,
+  onPick,
+  onLink,
+}: {
+  trip: string;
+  comparisonId: string;
+  fields: Record<Name, string>;
+  problems: Record<string, string>;
+  // A place whose coordinates are still to be found.
+  sought: { name: string } | null;
+  onChange: (part: Partial<Record<Name, string>>) => void;
+  // Tells whether it left the address that was there.
+  onPick: (place: FoundPlace) => boolean;
+  // A link was written by hand, and is complete.
+  onLink: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [found, setFound] = useState<Search | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  // An answer counts only for what was asked last.
+  const turn = useRef(0);
+  const say = (note: string, places: FoundPlace[] = [], naver?: string) => setFound({ note, places, naver });
+  const box = useRef<HTMLDivElement>(null);
+  const put = useRef('');
+  // It goes into the box, and is looked up when somebody says so.
+  useEffect(() => {
+    const last = put.current;
+    put.current = sought?.name.slice(0, LENGTHS.query) ?? '';
+    if (!sought) return setQuery((typed) => (typed === last ? '' : typed));
+    turn.current += 1;
+    setBusy(false);
+    setQuery(put.current);
+    setFound(null);
+    box.current!.scrollIntoView({ block: 'nearest' });
+  }, [sought]);
+  // Only when asked to: everyone shares one allowance, so nothing is looked up while it is typed.
+  async function search() {
+    const text = query.trim();
+    if (!text || busy) return;
+    const point = pointOf(text);
+    if (point) {
+      onChange({ lat: point[0], lng: point[1] });
+      setQuery('');
+      return say(t('已填入坐标', 'Coordinates filled in'));
+    }
+    if (isLink(text)) return say(t('此处按名称或地址搜索，链接请用“从链接解析”。', 'This looks for a name or an address. For a link, use “Fill in from a link”.'));
+    const mine = ++turn.current;
+    setBusy(true);
+    try {
+      const asked = { comparison_id: comparisonId, query: text, lang: language() };
+      const { places, naver } = await post<{ places: FoundPlace[]; naver: boolean }>('search', trip, asked);
+      if (mine !== turn.current) return;
+      say(places.length ? '' : t(`未找到“${text}”。可以换用当地语言的名称，或在下方手动填写纬度和经度。`, `Nothing found for “${text}”. Try its local name, or enter latitude and longitude below.`), places, naver ? text : undefined);
+    } catch (error) {
+      if (mine === turn.current) say((error as Error).message, [], /[\uac00-\ud7af]/.test(text) ? text : undefined);
+    } finally {
+      if (mine === turn.current) setBusy(false);
+    }
+  }
+  function pick(place: FoundPlace) {
+    const kept = onPick(place);
+    setQuery('');
+    const note = t(`已填入“${place.name}”的位置`, `Filled in where “${place.name}” is`) + (place.source === 'trek' ? '' : ` · ${CREDITS[place.source]}`);
+    setFound({ note, places: [], address: kept ? place.address : undefined });
+    button.current!.focus();
+  }
+  const half = (name: 'lat' | 'lng', label: string, example: string) => (
+    <Field label={label}>
+      <Input
+        autoComplete="off"
+        placeholder={example}
+        wrong={!!problems[name]}
+        value={fields[name]}
+        onChange={(value) => onChange({ [name]: value })}
+        onPaste={(event) => {
+          // Maps copy both as one.
+          const point = pointOf(event.clipboardData.getData('text'));
+          if (!point) return;
+          event.preventDefault();
+          onChange({ lat: point[0], lng: point[1] });
+        }}
+      />
+    </Field>
+  );
+  const placeless = !fields.lat.trim() && !fields.lng.trim();
+  const unplaced = fields.address.trim() && placeless;
+  const waiting = !busy && !found && placeless && !!sought && query === put.current;
+  const link = isLink(fields.website) ? fields.website.trim() : '';
+  return (
+    <Section icon="map" title={t('地点', 'Place')}>
+      <div className="with-button" ref={box}>
+        <Input
+          type="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          aria-label={t('搜索地点', 'Search places')}
+          placeholder={t('搜索名称或地址', 'Search a name or an address')}
+          maxLength={LENGTHS.query}
+          value={query}
+          onChange={setQuery}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.metaKey || event.ctrlKey || composing(event)) return;
+            // Here it searches; it does not save the form.
+            event.preventDefault();
+            void search();
+          }}
+        />
+        <button
+          type="button"
+          ref={button}
+          className="trek-btn trek-btn--secondary square"
+          aria-label={t('搜索', 'Search')}
+          {...tip(t('搜索', 'Search'))}
+          aria-busy={busy}
+          disabled={busy}
+          onClick={() => void search()}
+        >
+          <Icon name="search" />
+        </button>
+      </div>
+      <div className="outcome" role="status">
+        {busy ? <span className="sub">{t('正在搜索…', 'Searching…')}</span> : found?.note && <span className="sub">{found.note}</span>}
+        {waiting && <span className="sub">{t('还缺坐标。请搜索，再从结果中选择。', 'Coordinates are missing. Search, then choose from what is found.')}</span>}
+        {waiting && (
+          <button type="button" className="link" onClick={() => void search()}>
+            {t(`搜索“${query}”`, `Search for “${query}”`)}
+          </button>
+        )}
+        {found?.address && <span className="sub">{t('保留了原来的地址。', 'Kept the address you had.')}</span>}
+        {found?.address && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              onChange({ address: found.address });
+              setFound({ ...found, address: undefined });
+            }}
+          >
+            {t(`改用“${found.address}”`, `Use “${found.address}”`)}
+          </button>
+        )}
+      </div>
+      {!busy && !!found?.places.length && (
+        <div className="found">
+          <ul aria-label={t('搜索结果', 'Search results')}>
+            {found.places.map((place, index) => (
+              <li key={index}>
+                <button type="button" onClick={() => pick(place)}>
+                  <span>
+                    <b>{place.name}</b>
+                    <span className="sub">{[place.local, place.address].filter(Boolean).join(' · ') || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`}</span>
+                  </span>
+                  <span className="chip">{nameOf(place.source)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="sub">{[...new Set(found.places.map(({ source }) => CREDITS[source]))].join(' · ')}</p>
+        </div>
+      )}
+      {!busy && found?.naver && (
+        <div className="outcome">
+          <button type="button" className="link" onClick={() => window.trek.openExternal(inNaver(found.naver!))}>
+            {t('在 NAVER 地图中查找', 'Look in NAVER Map')}
+            <Icon name="open" />
+          </button>
+        </div>
+      )}
+      <Field
+        label={t('地址', 'Address')}
+        part="address"
+        hint={unplaced && !waiting ? t('尚无坐标，加入行程后不会显示在地图上。可以搜索后选择，或填写纬度和经度。', 'No coordinates yet, so the place would not show on the map. Pick it from the search, or enter latitude and longitude.') : undefined}
+      >
+        <Words max={LENGTHS.address} value={fields.address} onChange={(value) => onChange({ address: value })} />
+      </Field>
+      <Row part="coordinates" className="halves" error={problems.lat ?? problems.lng}>
+        {half('lat', t('纬度', 'Latitude'), '43.1')}
+        {half('lng', t('经度', 'Longitude'), '141.4')}
+      </Row>
+      <Field label={t('链接', 'Link')} part="website" error={problems.website}>
+        <span className="with-button">
+          <Input kind="link" wrong={!!problems.website} placeholder="https://" value={fields.website} onChange={(value) => onChange({ website: value })} onBlur={onLink} />
+          {link && (
+            <button type="button" className="trek-btn trek-btn--secondary square" aria-label={t('打开链接', 'Open the link')} {...tip(t('打开链接', 'Open the link'))} onClick={() => window.trek.openExternal(link)}>
+              <Icon name="open" />
+            </button>
+          )}
+        </span>
+      </Field>
+    </Section>
+  );
+}

@@ -1,0 +1,62 @@
+{
+  "id": "cairn",
+  "name": "Cairn",
+  "description": "Compare places to stay, restaurants, events, tours and parking side by side, decide together, and add the one you pick to the trip.",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "type": "trip-page",
+  "author": "Tangerineeew",
+  "icon": "Signpost",
+  "trek": ">=5.3.0",
+  "nativeModules": false,
+  "permissions": [
+    "db:own",
+    "db:read:trips",
+    "db:read:users",
+    "db:read:categories",
+    "db:write:places",
+    "db:write:accommodations",
+    "db:write:itinerary",
+    "db:write:reservations",
+    "rates:read",
+    "ws:broadcast:trip",
+    "events:subscribe",
+    "hook:user-data",
+    "http:outbound:www.airbnb.com",
+    "http:outbound:a0.muscache.com",
+    "http:outbound:www.jalan.net",
+    "http:outbound:cdn.jalan.jp",
+    "http:outbound:www.trip.com",
+    "http:outbound:*.tripcdn.com",
+    "http:outbound:travel.rakuten.co.jp",
+    "http:outbound:trvimg.r10s.jp",
+    "http:outbound:places.liketrek.com",
+    "http:outbound:restapi.amap.com",
+    "http:outbound:maps.app.goo.gl",
+    "http:outbound:surl.amap.com"
+  ],
+  "egress": [
+    "www.airbnb.com",
+    "a0.muscache.com",
+    "www.jalan.net",
+    "cdn.jalan.jp",
+    "www.trip.com",
+    "*.tripcdn.com",
+    "travel.rakuten.co.jp",
+    "trvimg.r10s.jp",
+    "places.liketrek.com",
+    "restapi.amap.com",
+    "maps.app.goo.gl",
+    "surl.amap.com"
+  ],
+  "settings": [
+    {
+      "key": "amap_key",
+      "label": "Amap (高德) key",
+      "input_type": "password",
+      "hint": "Optional. A “Web服务” key of your own from lbs.amap.com. With it, places in mainland China are searched in Amap first. You are bound by Amap's terms of service.",
+      "secret": true,
+      "scope": "instance"
+    }
+  ]
+}
