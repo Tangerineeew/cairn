@@ -4,6 +4,8 @@ export type PageInfo = {
   address: string;
   lat: number | null;
   lng: number | null;
+  phone: string;
+  email: string;
   rating: Rating | null;
   image: string;
 };

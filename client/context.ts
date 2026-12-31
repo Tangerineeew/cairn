@@ -5,7 +5,9 @@ import type { Basis, Candidate, Comparison, Criterion, Member, Rates } from './a
 export type BoardProps = {
   trip: string;
   comparison: Comparison;
+  // Whose scores count, and everyone in the trip.
   members: Member[];
+  everyone: Member[];
   me: number;
   canEdit: boolean;
   rates: Rates;

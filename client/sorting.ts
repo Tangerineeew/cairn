@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type MouseEvent } from 'react';
+import { calm } from './motion';
 
 type Point = { x: number; y: number };
 // How far it is from its place, and where in its width it was taken.
@@ -43,7 +44,6 @@ export function useCarrying<T extends HTMLElement = HTMLUListElement>(handle: st
     const next = items()
       .map((item, at, all) => `${item.parentElement === all[at - 1]?.parentElement ? ' ' : '\n'}${item.dataset.key}`)
       .join('');
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const same = next === order.current;
     order.current = next;
     places.current = new Map(
@@ -52,7 +52,7 @@ export function useCarrying<T extends HTMLElement = HTMLUListElement>(handle: st
         const key = item.dataset.key!;
         const lifted = held?.key === key;
         const from = before.get(key);
-        if (from && !lifted && !calm && (!same || key === loose.current) && (from.x !== x || from.y !== y)) {
+        if (from && !lifted && !calm() && (!same || key === loose.current) && (from.x !== x || from.y !== y)) {
           // One still on its way goes on from where it is seen.
           const [dx = 0, dy = 0] = getComputedStyle(item).translate?.split(' ').map((one) => parseFloat(one) || 0) ?? [];
           still(item);
@@ -104,7 +104,7 @@ export function useCarrying<T extends HTMLElement = HTMLUListElement>(handle: st
     else now.current.drop?.(key!);
   }
   const lifted = !!held;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!lifted) return;
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;

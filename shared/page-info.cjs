@@ -1,6 +1,6 @@
 'use strict';
 
-const { LENGTHS } = require('./values.cjs');
+const { LENGTHS, readPhone, readEmail } = require('./values.cjs');
 
 // Reads what a lodging or restaurant page says about itself. The server uses it on pages it fetched, the client on what the
 // bookmark button copied, so both understand the same pages.
@@ -94,6 +94,8 @@ function pageInfo({ url, title = '', og = {}, ld = [], at = [] }) {
     name: text(node.name, LENGTHS.name) || text(og.title, LENGTHS.name) || text(title, LENGTHS.name),
     address: address(node.address),
     ...(told.lat === null && found.length ? pinned(at) : told),
+    phone: readPhone(node.telephone),
+    email: readEmail(node.email),
     rating: rating(node.aggregateRating),
     image: image(node.image, url) || image(og.image, url),
   };

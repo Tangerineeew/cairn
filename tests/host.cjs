@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
 const path = require('node:path');
 const dns = require('node:dns/promises');
@@ -14,6 +15,9 @@ const { PICTURE } = require('../shared/values.cjs');
 const OWNER = 1;
 const FRIEND = 2;
 const STRANGER = 3;
+// Two more for a trip with more people: another member, and a guest as TREK makes them, who has no account.
+const THIRD = 4;
+const GUEST = 5;
 const TRIP = 10;
 const OTHER_TRIP = 20;
 
@@ -30,7 +34,10 @@ const CATEGORIES = [
 // do something right before the statement it names.
 async function setup(t) {
   const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
+  t.after(() => {
+    db.close();
+    assert.equal(world.meanwhile, null, 'what was to happen meanwhile never did');
+  });
   const days = (trip) =>
     [1, 2, 3, 4].map((day) => ({
       id: trip * 10 + day,
@@ -68,13 +75,20 @@ async function setup(t) {
     [OWNER]: { id: OWNER, display_name: '安' },
     [FRIEND]: { id: FRIEND, username: '宁' },
     [STRANGER]: { id: STRANGER, username: 'stranger' },
+    [THIRD]: { id: THIRD, username: '禾' },
+    [GUEST]: { id: GUEST, username: 'guest-7ecb7f8d-c176-4057-9b95-2239eef91bb7', display_name: '小满' },
   };
   // A fresh copy of the server, as after a restart, so nothing it keeps in memory passes from one test to the next.
   for (const file of Object.keys(require.cache))
     if (file.startsWith(path.resolve(__dirname, '../server'))) delete require.cache[file];
   const fresh = require('../server/index.js');
-  // `config` is what the admin has set, `logs` what the plugin wrote for them.
-  const world = { config: {}, logs: [], db, trips, users, fault: null, busy: 0, meanwhile: null, broadcasts: 0, migrated: new Set() };
+  // `config` is what the admins have set, who are in `admins`; `logs` and `errors` are what the plugin wrote for them.
+  const world = {
+    ...{ config: {}, admins: new Set(), logs: [], errors: [], db, trips, users },
+    ...{ fault: null, busy: 0, meanwhile: null, broadcasts: 0, migrated: new Set() },
+  };
+  // The highest id each table has had: TREK gives none of them twice.
+  const highest = {};
 
   function hostFor(userId) {
     const host = createMockHost({
@@ -86,7 +100,8 @@ async function setup(t) {
       categories: CATEGORIES,
       ratesResult: { JPY: 163, USD: 0.0064, EUR: 0.0058, CNY: 0.046 },
     });
-    for (const ctx of [host.ctx, host.userlessCtx]) ctx.log = { ...ctx.log, warn: (text) => world.logs.push(text) };
+    for (const ctx of [host.ctx, host.userlessCtx])
+      ctx.log = { ...ctx.log, warn: (text) => world.logs.push(text), error: (text) => world.errors.push(text) };
     const own = {
       query: async (sql, ...args) => db.prepare(sql).all(...args),
       exec: async (sql, ...args) => ({ changes: Number(db.prepare(sql).run(...args).changes) }),
@@ -149,7 +164,11 @@ async function setup(t) {
         if (fault) world.fault = null;
         if (fault?.busy) world.busy = fault.busy;
         if (fault?.when === 'before') throw new Error(fault.says ?? 'HOST_ERROR: connection lost');
+        // The mock counts the rows instead.
+        const { days, [area]: list = days.flatMap(({ assignments }) => assignments) } = trips[args[0]] ?? { days: [] };
+        const next = ['create', 'assign'].includes(name) && Math.max(highest[area] ?? 0, ...list.map(({ id }) => id)) + 1;
         const result = await real(...args);
+        if (next) result.id = highest[area] = next;
         if (name === 'assign') trips[args[0]].days.find(({ id }) => id === args[1]).assignments.push(result);
         if (name === 'unassign')
           for (const day of trips[args[0]].days) day.assignments = day.assignments.filter(({ id }) => id !== args[1]);
@@ -157,6 +176,9 @@ async function setup(t) {
         return result;
       };
     }
+    // What is read is a copy, as in TREK.
+    for (const [name, read] of Object.entries(host.ctx.trips))
+      if (typeof read === 'function') host.ctx.trips[name] = async (...args) => structuredClone(await read.apply(host.ctx.trips, args));
     // Without the owner, as in TREK.
     const everyone = host.ctx.trips.members.bind(host.ctx.trips);
     host.ctx.trips.members = async (trip) => (await everyone(trip)).filter(({ id }) => id !== trips[trip].data.user_id);
@@ -174,8 +196,10 @@ async function setup(t) {
       .run(fresh)
       .route(
         { method, path },
-        { query, body, user: { id: userId, username: users[userId].username ?? '', isAdmin: false } },
+        { query, body, user: { id: userId, username: users[userId].username ?? '', isAdmin: world.admins.has(userId) } },
       );
+    // Comparisons are listed in the order they were made in, by the clock, so no two are made in the same millisecond.
+    if (path === '/save-comparison' && !body.id) await new Promise((resolve) => setTimeout(resolve, 2));
     return JSON.parse(reply.body);
   };
   world.get = (userId, action, query = {}) =>
@@ -287,6 +311,8 @@ module.exports = {
   OWNER,
   FRIEND,
   STRANGER,
+  THIRD,
+  GUEST,
   TRIP,
   OTHER_TRIP,
   STAY,

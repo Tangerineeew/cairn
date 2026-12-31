@@ -57,15 +57,15 @@ async function loadThumbs(trip: string) {
   loading = false;
 }
 
-// `wait` spares a request for what is only passed on the way to something else.
-export function usePicture(trip: string, id: string | undefined, size: Size = 'thumb', wait = 0) {
+// `wait` spares a request for what is only passed on the way to something else. Without one only what has been loaded already is shown.
+export function usePicture(trip: string, id: string | undefined, size: Size = 'thumb', wait: number | null = 0) {
   const data = useSyncExternalStore(watch, () => (id ? kept[size].get(id) : undefined));
   useEffect(() => {
-    if (!id || data) return;
+    if (!id || data || wait === null) return;
     if (!wait) return ask(trip, id, size);
     const timer = window.setTimeout(() => ask(trip, id, size), wait);
     return () => window.clearTimeout(timer);
-  }, [trip, id, size, data]);
+  }, [trip, id, size, data, wait]);
   return data;
 }
 

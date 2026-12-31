@@ -1,4 +1,5 @@
-import { KEYS, project, RESPONSE, settle, still, UNITS, type Box, type Key, type Spring } from './motion';
+import { divide, RATIO, type Phase } from './chosen';
+import { calm, KEYS, project, RESPONSE, settle, still, UNITS, type Box, type Key, type Spring } from './motion';
 
 export type View = 'overview' | 'details' | 'compare' | 'archive';
 export type Rect = { x: number; y: number; w: number; h: number };
@@ -11,22 +12,50 @@ type Layout = {
   wide: number;
   // Where the grid of the overview starts, and how wide it is.
   area: { x: number; y: number; w: number };
+  // How high what stands above the cards of the archive is.
+  lead: number;
   // The candidates in their order, the archive with the latest first, what is compared, and what is open.
   row: string[];
+  // Those the row begins with because they were chosen, once they stand apart from the others, and which of them is in front.
+  chosen: string[];
+  front: string | null;
+  // While what was chosen is shown, how far that is, and which card it is about.
+  phase: Phase | null;
+  raised: string | null;
+  // How high the line above the cards is, and what is kept free along the bottom of the window.
+  ahead: number;
+  ledge: number;
+  // How high what the cards that stand out say below their name and price is at most.
+  about: number;
   archived: string[];
   compared: string[];
   at: string | null;
 };
-// A lifted card takes the rest of the selection along, and in a comparison it makes room for itself at a slot.
+// A lifted card takes the rest of the selection along, and makes room for itself at a slot where it can be let go.
 type Held = { ids: string[]; px: number; py: number; gx: number; gy: number; slot: number | null };
 type Offset = Record<Key, Spring>;
+// Cards one behind the other around the one `at` the front, which lies `open`. `down` they go upright, `shrink` by this much each, and
+// `before` and `after` are what shows of the next ones, less by `fall` each time. `low` is what each keeps free below its picture, `leaf`
+// what the one in front does if that is more, and `turn` how far they are turned.
+type Stack = {
+  ids: string[];
+  at: string | null;
+  open: Rect;
+  down: boolean;
+  shrink: number;
+  before: number;
+  after: number;
+  fall: number;
+  low: number;
+  leaf?: number;
+  turn: number;
+};
 
 export const BAR = 52;
 // The name and price under the picture, the same in every view.
 export const LABEL = 66;
 // Only the name, above the rows of a comparison.
 export const NAME = 26;
-const RATIO = 1.42;
 // The height of the buttons that turn the stack, large enough for a finger.
 const PAGER = 44;
 // How close to the basket counts as over it.
@@ -44,18 +73,25 @@ const NOTHING: Layout = {
   h: 0,
   wide: 0,
   area: { x: 0, y: 0, w: 0 },
+  lead: 0,
   row: [],
+  chosen: [],
+  front: null,
+  phase: null,
+  raised: null,
+  ahead: 0,
+  ledge: 0,
+  about: 0,
   archived: [],
   compared: [],
   at: null,
 };
 // A comparison is read down its rows where its cards would be too narrow to read side by side, or too short.
 export const readsDown = (w: number, h: number, count: number) => h < 460 || w < 32 + Math.min(count, 3) * LONG;
-export function moved(ids: string[], id: string, to: number) {
-  const rest = ids.filter((other) => other !== id);
-  return [...rest.slice(0, to), id, ...rest.slice(to)];
+export function moved(ids: string[], going: string[], to: number) {
+  const rest = ids.filter((id) => !going.includes(id));
+  return [...rest.slice(0, to), ...going, ...rest.slice(to)];
 }
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (value: number, least = 0, most = 1) => Math.max(least, Math.min(most, value));
 const card = (box: Rect & Partial<Box>): Box => ({ p: box.h - LABEL, s: 1, r: 0, m: 0, n: 0, o: 1, z: 20, ...box });
 // What stands still does so on whole pixels, or its words and pictures would be smeared over two.
@@ -76,7 +112,7 @@ const arc = (part: number) => (1.007 - Math.hypot(2 * part - 1, 0.12)) / 0.887;
 export class Engine {
   layout = NOTHING;
   held: Held | null = null;
-  // How far the stack in the details is turned past the open card, in cards, and whether a hand is on it.
+  // How far the stack on screen is turned past the card in front, in cards, and whether a hand is on it.
   turn: Spring = { d: 0, v: 0 };
   turning = false;
   // Set when a card is let go, so it leaves with the speed of the hand.
@@ -140,32 +176,51 @@ export class Engine {
   get leaf() {
     return Math.round(this.open.h * (this.layout.phone ? 0.68 : 0.62));
   }
-  // Seen from the open card: how far the centre of one that is this many places on lies from it.
-  private shift(far: number) {
-    const { phone } = this.layout;
-    const { before, after, fall } = this.reach;
-    const size = phone ? this.open.h : this.open.w;
+  // The two that can be turned: all candidates around the open one, and in the overview those that were chosen.
+  private get around(): Stack {
+    const { row, at, phone, view } = this.layout;
+    const { open } = this;
+    const turn = view === 'details' ? this.turn.d : 0;
+    const shrink = phone ? 0.06 : 0.09;
+    return { ids: row, at, open: { ...open, y: open.y + this.top }, down: phone, shrink, ...this.reach, low: LABEL, leaf: this.leaf, turn };
+  }
+  private get decided(): Stack | null {
+    const { chosen: ids, front: at, view, about } = this.layout;
+    const { lead: open, edge } = this.parts;
+    if (!open) return null;
+    // On either side as many as there are, up to where the one opposite would be.
+    const count = goesRound(ids.length) ? Math.min(REACH, Math.ceil(ids.length / 2) - 1) : 1;
+    const fall = 0.6;
+    const each = (edge * (1 - fall)) / (1 - fall ** count);
+    const turn = view === 'overview' ? this.turn.d : 0;
+    return { ids, at, open, down: false, shrink: 0.05, before: each, after: each, fall, low: LABEL + about, turn };
+  }
+  private get stack() {
+    return (this.layout.view === 'overview' && this.decided) || this.around;
+  }
+  // Seen from the card in front: how far the centre of one that is this many places on lies from it.
+  private shift(far: number, { open, down, shrink, before, after, fall }: Stack) {
+    const size = down ? open.h : open.w;
     const [reach, away] = [far < 0 ? before : after, Math.abs(far)];
-    const tucked = (size * (1 - this.scale(far))) / 2 + (reach * (1 - fall ** away)) / (1 - fall);
+    const tucked = (size * (1 - this.scale(far, shrink))) / 2 + (reach * (1 - fall ** away)) / (1 - fall);
     // On its way behind the stack a card first slides clear of it, so it never passes through another.
     const aside = away < 1 ? (Math.max(0, size * 0.94 - reach) / 2) * arc(away) : 0;
     return Math.sign(far) * (tucked + aside);
   }
-  private scale(far: number) {
-    return 1 - (this.layout.phone ? 0.06 : 0.09) * Math.min(4, Math.abs(far));
+  private scale(far: number, shrink: number) {
+    return 1 - shrink * Math.min(4, Math.abs(far));
   }
   // The way a hand goes for one card, so that the card stays under it.
   get stride() {
-    return this.shift(0.02) / 0.02;
+    return this.shift(0.02, this.stack) / 0.02;
   }
   get round() {
-    return goesRound(this.layout.row.length);
+    return goesRound(this.stack.ids.length);
   }
-  private away(index: number) {
-    const { row, at } = this.layout;
-    const far = index - row.indexOf(at!) - this.turn.d;
-    const count = row.length;
-    return this.round ? ((((far + count / 2) % count) + count) % count) - count / 2 : far;
+  private away(index: number, { ids, at, turn }: Stack) {
+    const far = index - ids.indexOf(at!) - turn;
+    const count = ids.length;
+    return goesRound(count) ? ((((far + count / 2) % count) + count) % count) - count / 2 : far;
   }
   // Without a round the first and the last one give way a little and come back.
   turnTo(d: number) {
@@ -176,8 +231,8 @@ export class Engine {
     this.run();
   }
   private get ends() {
-    const { row, at } = this.layout;
-    return [-row.indexOf(at!), row.length - 1 - row.indexOf(at!)];
+    const { ids, at } = this.stack;
+    return [-ids.indexOf(at!), ids.length - 1 - ids.indexOf(at!)];
   }
   // Lets go at this many pixels a second, and says how many cards on it will stop: a short push is enough for the next.
   release(speed: number) {
@@ -189,24 +244,24 @@ export class Engine {
     this.run();
     return this.round ? steps : clamp(steps, ...(this.ends as [number, number]));
   }
-  private stacked(far: number): Box {
-    const { phone, row } = this.layout;
-    const { open } = this;
+  private stacked(index: number, stack: Stack): Box {
+    const { ids, open, down, shrink, low, leaf } = stack;
+    const far = this.away(index, stack);
     const away = Math.abs(far);
-    const s = this.scale(far);
-    const [x, y] = phone ? [0, this.shift(far)] : [this.shift(far), 0];
-    const n = clamp(1 - away * 1.6);
+    const s = this.scale(far, shrink);
+    const aside = this.shift(far, stack);
+    const n = leaf ? clamp(1 - away * 1.6) : 0;
     return card({
-      x: open.x + (open.w * (1 - s)) / 2 + x,
-      y: open.y + (open.h * (1 - s)) / 2 + y + this.top,
+      x: open.x + (open.w * (1 - s)) / 2 + (down ? 0 : aside),
+      y: open.y + (open.h * (1 - s)) / 2 + (down ? aside : 0),
       w: open.w,
       h: open.h,
-      p: open.h - LABEL - n * (this.leaf - LABEL),
+      p: open.h - low - n * ((leaf ?? low) - low),
       s,
       n,
       m: Math.min(REACH, away) / REACH,
       // The one opposite changes sides unseen.
-      o: Math.min(clamp((REACH + 0.5 - away) * 2), this.round ? clamp((row.length / 2 - away) * 2) : 1),
+      o: Math.min(clamp((REACH + 0.5 - away) * 2), goesRound(ids.length) ? clamp((ids.length / 2 - away) * 2) : 1),
       z: 100 - Math.round(away * 10),
     });
   }
@@ -261,25 +316,33 @@ export class Engine {
     return clamp(Math.floor((px + this.left - left) / each), 0, this.layout.compared.length - 1);
   }
 
-  private grid(count: number, archive: boolean) {
-    const { phone, wide, area } = this.layout;
-    const gap = phone ? 12 : 20;
-    const least = phone ? 140 : 188 + wide * 50;
+  private get spacing() {
+    const { phone, wide } = this.layout;
+    return phone ? { gap: 12, least: 140 } : { gap: 20, least: 188 + wide * 50 };
+  }
+  // Where the cards of the overview go, below the line above them.
+  private get field() {
+    const { area, ahead } = this.layout;
+    return { ...area, y: area.y + ahead };
+  }
+  private grid(count: number, archive = false, area = this.field) {
+    const { phone, lead } = this.layout;
+    const { gap, least } = this.spacing;
     const across = Math.max(1, Math.floor((area.w + gap) / (least + gap)));
     const w = (area.w - (across - 1) * gap) / across;
     const h = w * RATIO + (archive ? (phone ? 122 : 106) : 0);
     // Room above the first row for the ones that are raised.
-    const y = archive ? BAR + 8 : area.y + 8;
+    const y = (archive ? BAR + lead : area.y) + 8;
     return { gap, across, w, h, y, bottom: y + Math.ceil(count / across) * (h + gap) };
   }
-  private *cells(ids: string[], archive = false) {
-    const { gap, across, w, h, y } = this.grid(ids.length, archive);
+  private *cells(ids: string[], archive = false, area = this.field) {
+    const { gap, across, w, h, y } = this.grid(ids.length, archive, area);
     for (const [index, id] of ids.entries())
       yield [
         id,
         card({
           ...whole({
-            x: this.layout.area.x + (index % across) * (w + gap),
+            x: area.x + (index % across) * (w + gap),
             y: y + Math.floor(index / across) * (h + gap),
             w,
             h,
@@ -289,11 +352,74 @@ export class Engine {
         }),
       ] as const;
   }
+  // The parts of the overview: whatever stands out, and those that can be moved about.
+  private get parts() {
+    const { row, chosen, phone, h, ledge, about, wide } = this.layout;
+    if (!chosen.length) return { rest: this.field, bottom: this.grid(row.length).bottom };
+    const rest = row.length - chosen.length;
+    const room = h - ledge - this.field.y - 32;
+    const size = { phone, room, wide, ...this.spacing, chosen: chosen.length, rest, about, foot: PAGER + 6 };
+    const { lead, edge, rest: others } = divide(this.field, size);
+    const foot = lead.y + 8 + lead.h + (edge ? 6 : 0);
+    const bottom = Math.max(foot + (edge ? PAGER : 0) + this.spacing.gap, rest && this.grid(rest, false, others).bottom);
+    // As far down as the first row of the others, which leaves room for those that are raised.
+    return { lead: whole({ ...lead, y: lead.y + 8 }), edge, foot: Math.round(foot), rest: others, bottom };
+  }
+  private *laid() {
+    const { row, chosen, front, phase, raised, h, ledge, view } = this.layout;
+    const { rest } = this.parts;
+    const movable = row.slice(chosen.length);
+    const { ids, slot = null } = this.held ?? {};
+    const order = view === 'overview' && ids && slot !== null ? moved(movable, movable.filter((id) => ids.includes(id)), slot) : movable;
+    for (const [id, box] of this.cells(order, false, rest)) {
+      if (phase !== 'lift' || id !== raised) {
+        yield [id, box] as const;
+        continue;
+      }
+      // Held up over the others, and in sight wherever it lay.
+      const [w, up] = [box.w * 1.25, box.h * 1.25];
+      const y = clamp(box.y - (up - box.h) / 2 - 12, this.top + 16, this.top + h - ledge - up - 16);
+      yield [id, card({ x: clamp(box.x - (w - box.w) / 2, 8, this.layout.w - w - 8), y, w, h: up, z: 200 })] as const;
+    }
+    const stack = this.decided;
+    if (!stack) return;
+    for (const [index, id] of chosen.entries()) {
+      const box = this.stacked(index, stack);
+      // The one in front is still held up while the others get there.
+      yield [id, phase === 'part' && id === front ? { ...box, y: box.y - 36, z: 200 } : box] as const;
+    }
+  }
+  // Where among those that can be moved something would land when it is let go here, or null beside them.
+  placeAt(px: number, py: number) {
+    const { rest: area } = this.parts;
+    const count = this.layout.row.length - this.layout.chosen.length;
+    const { gap, across, w, h, y, bottom } = this.grid(count, false, area);
+    const [x, down] = [px + this.left - area.x, py + this.top - y];
+    if (x < -gap || x > area.w + gap || down < -gap || py + this.top > bottom + gap) return null;
+    const column = clamp(Math.floor((x + gap / 2) / (w + gap)), 0, across - 1);
+    return Math.min(count - 1, Math.max(0, Math.floor((down + gap / 2) / (h + gap))) * across + column);
+  }
+  // The places kept for what is held.
+  gaps(): Rect[] {
+    const { ids = [] } = this.held ?? {};
+    return [...this.laid()].filter(([id]) => ids.includes(id) && !this.layout.chosen.includes(id)).map(([, box]) => box);
+  }
+  // Scrolls as little as it takes to have all of a card in sight.
+  reveal(id: string) {
+    const box = this.boxes().get(id);
+    if (!box || !this.stage) return;
+    const least = box.y + box.h + 24 - (this.layout.h - this.layout.ledge);
+    this.stage.scrollTop = Math.max(least, Math.min(this.top, box.y - 24));
+  }
+  // Where the buttons that turn the chosen ones go, as wide as the card above them.
+  get foot() {
+    const { lead, foot = 0 } = this.parts;
+    return { x: lead?.x ?? 0, y: foot, w: lead?.w ?? 0 };
+  }
   // Room below the last row for what floats over the bottom.
   get extent() {
-    const { view, row, archived } = this.layout;
-    const archive = view === 'archive';
-    return this.grid((archive ? archived : row).length, archive).bottom + (archive ? 24 : 120);
+    const { view, archived, ledge } = this.layout;
+    return view === 'archive' ? this.grid(archived.length, true).bottom + 24 : this.parts.bottom + (ledge ? ledge + 4 : 120);
   }
 
   boxes() {
@@ -301,25 +427,27 @@ export class Engine {
     const { top, basket } = this;
     const boxes = new Map<string, Box>();
     // Outside the overview, whatever is not shown waits unseen where it was, so only what is chosen moves.
-    for (const [id, box] of this.cells(row))
+    for (const [id, box] of this.laid())
       boxes.set(id, view === 'overview' ? box : { ...box, y: box.y - this.saved + top, o: 0 });
     if (view === 'archive') for (const [id, box] of this.cells(archived, true)) boxes.set(id, box);
     else {
       // An archived card lies unseen in the basket, and passes over the others on its way there.
-      const { w } = this.grid(row.length, false);
+      const { w } = this.grid(row.length);
       const full = card({ x: 0, y: 0, w, h: w * RATIO, p: w * RATIO - LABEL, o: 0, z: 150 });
       const small = within(full, basket, (basket.w * 0.4) / w);
       for (const id of archived) boxes.set(id, { ...full, ...small, y: small.y + top });
     }
-    if (view === 'details' && at)
+    if (view === 'details' && at) {
+      const { around } = this;
       for (const [index, id] of row.entries()) {
-        const box = this.stacked(this.away(index));
+        const box = this.stacked(index, around);
         if (box.o) boxes.set(id, box);
       }
+    }
     if (view === 'compare') {
       const { w } = this.columns;
       const [id, slot] = [this.held?.ids[0], this.held?.slot ?? null];
-      const order = slot === null ? compared : moved(compared, id!, slot);
+      const order = slot === null ? compared : moved(compared, [id!], slot);
       const { head, tall, rows } = this;
       for (const [index, id] of order.entries())
         boxes.set(
@@ -373,15 +501,17 @@ export class Engine {
     edit();
     this.response = response;
     this.fit();
-    const { view, row, at, compared } = this.layout;
-    const same = old.view === 'details' && view === 'details' && old.row.join() === row.join() && held === this.held;
-    if (same && old.at !== at) {
+    const { view, row, chosen, front, compared } = this.layout;
+    const { ids, at } = this.stack;
+    const from = view === 'details' ? old.at : old.front;
+    const alike = old.view === view && [old.row, old.chosen].join() === [row, chosen].join() && held === this.held;
+    if (alike && (view === 'details' || (old.front !== front && chosen.includes(from!) && view === 'overview'))) {
       // The whole stack turns, however many cards it goes on, instead of each card finding its own way.
-      let steps = row.indexOf(at!) - row.indexOf(old.at!);
-      if (this.round) steps -= row.length * Math.round((steps - this.turn.d) / row.length);
-      this.turn.d = calm() ? 0 : this.turn.d - steps;
+      let steps = ids.indexOf(at!) - ids.indexOf(from!);
+      if (steps && this.round) steps -= ids.length * Math.round((steps - this.turn.d) / ids.length);
+      if (steps) this.turn.d = calm() ? 0 : this.turn.d - steps;
+      return this.run();
     }
-    if (same) return this.run();
     this.turn = { d: 0, v: 0 };
     this.turning = false;
     if (old.view === 'overview' && view === 'compare')
@@ -392,12 +522,13 @@ export class Engine {
         before.set(id, { ...was, ...small, y: small.y + top });
       }
     const scrolled = [this.left - left, this.top - top];
+    const beyond = ({ y, h, s }: Box, from: number) => y + h * s < from - 40 || y > from + this.layout.h + 40;
     for (const [id, box] of this.boxes()) {
       const was = before.get(id);
       const old = this.offsets.get(id);
       this.offsets.delete(id);
       // What stays out of sight has no way to go.
-      if (!was || calm() || (was.o <= 0 && box.o <= 0)) continue;
+      if (!was || calm() || (was.o <= 0 && box.o <= 0) || (beyond(was, top) && beyond(box, this.top))) continue;
       was.x += scrolled[0];
       was.y += scrolled[1];
       if (!old && KEYS.every((key) => was[key] === box[key])) continue;
@@ -456,6 +587,7 @@ export class Engine {
     const { rtl, view, compared, archived } = this.layout;
     const side = rtl ? -1 : 1;
     const shown = this.shown();
+    const { ids: turned } = this.stack;
     for (const [id, { x, y, w, h, p, s, r, m, n, o, z }] of shown) {
       const element = this.elements.get(id);
       if (!element) continue;
@@ -463,7 +595,7 @@ export class Engine {
       // One that is on its way back to a smaller place stays above the others until it is there.
       const above = (this.offsets.get(id)?.w.d ?? 0) > 1 && z < 60 ? 100 : 0;
       // A layer of its own keeps showing what was painted when it was made, so a card that has arrived has none and stays sharp.
-      const moving = this.offsets.has(id) || this.held?.ids.includes(id) || (view === 'details' && this.turn.d);
+      const moving = this.offsets.has(id) || this.held?.ids.includes(id) || (this.turn.d && turned.includes(id));
       const start = x - (w * (1 - s)) / 2;
       const down = y - (h * (1 - s)) / 2;
       const style = [

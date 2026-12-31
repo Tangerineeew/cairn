@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { composing, Field, Icon, Input, Section, tip, Words } from './ui';
 import { isLink } from './shared-place';
 import { language, t, typedNumber } from './i18n';
@@ -6,9 +6,11 @@ import { inNaver, pointOf } from './maps';
 import { LENGTHS } from '../shared/values.cjs';
 import { post, type FoundPlace } from './api';
 
-type Name = 'address' | 'lat' | 'lng' | 'website';
-// `naver`: what to look for there instead, where that is likely to help. `address`: that of the place chosen, where another one stays.
-type Search = { places: FoundPlace[]; note: string; naver?: string; address?: string };
+type Name = 'address' | 'lat' | 'lng' | 'website' | 'phone' | 'email';
+// What stayed as it was, with what the place chosen has instead.
+export type Kept = Partial<Record<'address' | 'phone' | 'email', string>>;
+// `naver`: what to look for there instead, where that is likely to help.
+type Search = { places: FoundPlace[]; note: string; naver?: string; kept?: Kept };
 
 const CREDITS = { trek: 'Overture Maps Foundation', osm: '© OpenStreetMap contributors', amap: '高德地图' };
 const nameOf = (source: FoundPlace['source']) => ({ trek: 'TREK', osm: 'OpenStreetMap', amap: t('高德地图', '高德地图 Amap') })[source];
@@ -33,8 +35,7 @@ export function PlaceField({
   // A place whose coordinates are still to be found.
   sought: { name: string } | null;
   onChange: (part: Partial<Record<Name, string>>) => void;
-  // Tells whether it left the address that was there.
-  onPick: (place: FoundPlace) => boolean;
+  onPick: (place: FoundPlace) => Kept;
   // A link was written by hand, and is complete.
   onLink: () => void;
 }) {
@@ -92,7 +93,7 @@ export function PlaceField({
     setQuery('');
     const note = t(`已填入“${place.name}”的位置`, `Filled in where “${place.name}” is`);
     const credit = place.source === 'trek' ? '' : ` · ${CREDITS[place.source]}`;
-    setFound({ note: note + credit, places: [], address: kept ? place.address : undefined });
+    setFound({ note: note + credit, places: [], kept });
     button.current!.focus();
   }
   const half = (name: 'lat' | 'lng', label: string, example: string) => (
@@ -161,19 +162,28 @@ export function PlaceField({
             {t(`搜索“${query}”`, `Search for “${query}”`)}
           </button>
         )}
-        {found?.address && <span className="sub">{t('保留了原来的地址。', 'Kept the address you had.')}</span>}
-        {found?.address && (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              onChange({ address: found.address });
-              setFound({ ...found, address: undefined });
-            }}
-          >
-            {t(`改用“${found.address}”`, `Use “${found.address}”`)}
-          </button>
-        )}
+        {(Object.entries(found?.kept ?? {}) as [keyof Kept, string][]).map(([part, text]) => (
+          <Fragment key={part}>
+            <span className="sub">
+              {{
+                address: t('保留了原来的地址。', 'Kept the address you had.'),
+                phone: t('保留了原来的电话。', 'Kept the phone number you had.'),
+                email: t('保留了原来的邮箱。', 'Kept the email you had.'),
+              }[part]}
+            </span>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onChange({ [part]: text });
+                const { [part]: _, ...kept } = found!.kept!;
+                setFound({ ...found!, kept });
+              }}
+            >
+              {t(`改用“${text}”`, `Use “${text}”`)}
+            </button>
+          </Fragment>
+        ))}
       </div>
       {!busy && !!found?.places.length && (
         <div className="found">
@@ -244,6 +254,25 @@ export function PlaceField({
           )}
         </span>
       </Field>
+      <div className="row">
+        {(
+          [
+            ['phone', t('电话', 'Phone')],
+            ['email', t('邮箱', 'Email')],
+          ] as const
+        ).map(([name, label]) => (
+          <Field key={name} label={label} part={name} error={problems[name]}>
+            <Input
+              kind={name}
+              autoComplete="off"
+              autoCapitalize="none"
+              wrong={!!problems[name]}
+              value={fields[name]}
+              onChange={(value) => onChange({ [name]: value })}
+            />
+          </Field>
+        ))}
+      </div>
     </Section>
   );
 }

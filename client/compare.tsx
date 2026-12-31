@@ -4,9 +4,11 @@ import { Others, Scores, Standing } from './score';
 import { ChooseButton, MoreMenu, Taken, type Act } from './card';
 import { Cover, Photo, placeIn, Tag, type Look } from './gallery';
 import { judge, leader, valueIn } from './derive';
-import { Dots, Icon, Mend, Phone, pressed, tip } from './ui';
+import { Icon, Mend, Phone, pressed, tip } from './ui';
+import { Contact, contacts } from './contact';
 import { t } from './i18n';
-import { criterionName, CriterionIcon, timesLabel, timesText } from './booking-type';
+import { criterionName, CriterionIcon, timesLabel } from './booking-type';
+import { timesOf } from './hours';
 import { bookingType } from '../shared/booking-types.cjs';
 import type { BoardProps } from './context';
 import type { Candidate, Criterion } from './api';
@@ -43,19 +45,21 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
         key: 'times',
         icon: <Icon name="clock" />,
         label: timesLabel(),
-        of: (candidate: Candidate) => timesText(candidate, type),
-        show: (candidate: Candidate) => timesText(candidate, type) && <Dots text={timesText(candidate, type)} />,
+        of: (candidate: Candidate) => timesOf(candidate, type),
       },
+      ...contacts().map(({ part, icon, label, of }) => ({
+        ...{ key: part, icon, label },
+        of: (candidate: Candidate) => of(candidate) && <Contact label={label} text={of(candidate)!} />,
+      })),
       {
         key: 'notes',
         icon: <Icon name="note" />,
         label: t('备注', 'Notes'),
         of: (candidate: Candidate) => candidate.notes,
-        show: (candidate: Candidate) => candidate.notes,
       },
     ]
       .filter(({ of }) => shown.some(of))
-      .map((text) => ({ ...text, cell: (candidate: Candidate) => text.show(candidate) || unset(candidate, text.key) })),
+      .map((text) => ({ ...text, cell: (candidate: Candidate) => text.of(candidate) || unset(candidate, text.key) })),
     lead: leader(props.comparison.candidates, props.members),
     criteria: criteria.filter((criterion) => !folded || !blank.includes(criterion)),
     more: folded && (

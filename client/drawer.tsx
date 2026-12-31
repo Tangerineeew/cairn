@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from './ui';
-import { project, settle, Speed, still, type Spring } from './motion';
+import { calm, project, settle, Speed, still, type Spring } from './motion';
 
 const SECONDS = 0.3;
 // How far the hand goes before it is pulling, not pressing.
@@ -48,7 +48,7 @@ export function Drawer({
       draw(goal);
       style.height = to ? 'auto' : '0px';
     };
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return rest();
+    if (calm()) return rest();
     let last = performance.now();
     const step = (now: number) => {
       settle(spring, Math.min(0.032, (now - last) / 1000), SECONDS);

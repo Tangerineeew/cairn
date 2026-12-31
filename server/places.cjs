@@ -4,7 +4,7 @@ const { fail } = require('./common.cjs');
 const { searchAmap } = require('./amap.cjs');
 const { fetchAllowed } = require('./fetch.cjs');
 const { regionAt } = require('../shared/regions.cjs');
-const { LENGTHS, finite } = require('../shared/values.cjs');
+const { LENGTHS, finite, readPhone, readEmail } = require('../shared/values.cjs');
 
 // The public index behind TREK's own place search, asked as server/src/nest/maps/trek-places.client.ts does in TREK 5.3.1. Without a key
 // everyone shares one allowance. All it gets is the words, the language and a point that is about a kilometre exact.
@@ -28,6 +28,8 @@ function middleOf(known) {
 }
 
 const words = (value) => (typeof value === 'string' ? value.trim() : '');
+// The regions of China where an address ends with its city, however the index names them.
+const TO_THE_CITY = /^(TWN?|HKG?|MO|MAC|taiwan|hong kong|maca[ou])\b/i;
 function countryName(code, lang) {
   try {
     return new Intl.DisplayNames([lang ?? 'en', 'en'], { type: 'region' }).of(code) ?? '';
@@ -39,7 +41,10 @@ function countryName(code, lang) {
 function placeOf(hit, lang) {
   const osm = hit.source === 'openstreetmap';
   const { freeform, locality, postcode, region, country } = hit.address ?? {};
-  const parts = osm ? [hit.locality] : [freeform, locality, postcode, region, country && countryName(country, lang)];
+  const rest = TO_THE_CITY.test(words(country))
+    ? [locality || region]
+    : [locality, postcode, region, country && countryName(country, lang)];
+  const parts = osm ? [hit.locality] : [freeform, ...rest];
   const local = words(hit.local_name);
   return {
     name: words(hit.name).slice(0, LENGTHS.name),
@@ -48,6 +53,8 @@ function placeOf(hit, lang) {
     address: [...new Set(parts.map(words).filter(Boolean))].join(', ').slice(0, LENGTHS.address),
     lat: hit.lat,
     lng: hit.lng,
+    phone: readPhone(hit.contact?.phone),
+    email: readEmail(hit.contact?.email),
     source: osm ? 'osm' : 'trek',
   };
 }

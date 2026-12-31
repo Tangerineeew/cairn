@@ -1,13 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { notify } from './ui';
-import { archiver } from './card';
-import { unarchived } from './derive';
+import { memberName, unarchived } from './derive';
 import { post, type Candidate, type Comparison, type Filing, type Member } from './api';
 import { many, t } from './i18n';
 import { goesRound, moved, type View } from './engine';
+import { chosenText } from './chosen';
+import type { Undoable } from './use-shelf';
 
 type Screen = { of: string; view: View; at: string | null; picked: string[] };
-type Step = { action: 'archive' | 'restore'; ids: string[]; before: Screen; reasons: Record<string, string | null>; undoing?: boolean };
+type Step = {
+  at: number;
+  // The comparison as it was then: a notice can outlast it on screen.
+  of: Comparison;
+  action: 'archive' | 'restore';
+  ids: string[];
+  before: Screen;
+  reasons: Record<string, string | null>;
+  undoing?: boolean;
+};
 type Pending = Map<string, { turn: number; filing: Filing }>;
 
 const RESTORED: Filing = { archived_at: null, archived_by: null, archive_reason: null };
@@ -23,6 +33,8 @@ export function useBoard({
   me,
   canEdit,
   load,
+  other,
+  onArrange,
 }: {
   trip: string;
   comparison: Comparison;
@@ -30,7 +42,11 @@ export function useBoard({
   members: Member[];
   me: number;
   canEdit: boolean;
-  load: () => Promise<void>;
+  load: () => Promise<unknown>;
+  // The last thing done to a whole comparison, which is taken back in its turn.
+  other: RefObject<Undoable | null>;
+  // All of them, in the order somebody has just made.
+  onArrange: (ids: string[]) => void;
 }) {
   const [screen, setScreen] = useState<Screen>({ of: stored.id, view: 'overview', at: null, picked: [] });
   // My own archiving shows at once and stays on top of what is loaded until the server has answered.
@@ -61,10 +77,19 @@ export function useBoard({
   const { view, at, picked } = now;
   const visible = ({ view, at, picked }: Screen) => (view === 'details' ? [at!] : view === 'compare' ? picked : []);
   const shown = visible(now);
-  const row = useMemo(
-    () => candidates.filter(({ id, archived_at }) => !archived_at || shown.includes(id)).map(({ id }) => id),
-    [candidates, shown.join()],
-  );
+  // Those that were chosen come first, the latest of them on top. `plain` is the order without that.
+  const { plain, chosen } = useMemo(() => {
+    const live = candidates.filter(({ id, archived_at }) => !archived_at || shown.includes(id));
+    const added = live
+      .filter((one) => !one.archived_at && one.chosen)
+      .sort((a, b) => (b.added_at ?? '').localeCompare(a.added_at ?? ''));
+    return { plain: live.map(({ id }) => id), chosen: added.map(({ id }) => id) };
+  }, [candidates, shown.join()]);
+  const movable = useMemo(() => without(plain, chosen), [plain, chosen]);
+  const row = useMemo(() => [...chosen, ...movable], [chosen, movable]);
+  // The chosen one that was looked at last stays in front of the others, which lie behind it.
+  const front = chosen.find((id) => id === at) ?? chosen[0] ?? null;
+  const faces = useMemo(() => [...(front ? [front] : []), ...movable], [front, movable]);
   const archived = useMemo(
     () =>
       candidates
@@ -74,16 +99,19 @@ export function useBoard({
     [candidates, shown.join()],
   );
 
-  const several = (ids: string[]) =>
-    ids.length > 1
-      ? t(` ${ids.length} 个候选`, many(ids.length, 'candidate'))
-      : t(`“${find(ids[0])?.name}”`, `“${find(ids[0])?.name}”`);
-  const by = (id: string) => archiver(find(id)!, { members });
-  function tellArchived(ids: string[]) {
+  // Those of a comparison as they are now, or as they were `then` when it is no longer open or the filter hides it.
+  const among = (then: Comparison, ids: string[]) =>
+    (then.id === stored.id && candidates.length ? candidates : then.candidates).filter(({ id }) => ids.includes(id));
+  const several = (all: Candidate[]) =>
+    all.length > 1 ? t(` ${all.length} 个候选`, many(all.length, 'candidate')) : t(`“${all[0].name}”`, `“${all[0].name}”`);
+  function tellArchived(ids: string[], then = comparison) {
+    const all = among(then, ids);
+    if (!all.length) return;
+    const who = memberName(members, all[0].archived_by);
     notify(
       'success',
-      t(`${by(ids[0])}已归档${several(ids)}`, `${by(ids[0])} archived ${several(ids)}`),
-      canEdit ? { label: t('恢复', 'Restore'), run: () => latest.current.restore(ids) } : undefined,
+      t(`${who}已归档${several(all)}`, `${who} archived ${several(all)}`),
+      canEdit ? { label: t('恢复', 'Restore'), run: () => latest.current.restore(ids, then) } : undefined,
     );
   }
   function go(change: Partial<Screen>) {
@@ -122,70 +150,72 @@ export function useBoard({
       { ids, reasons },
     );
   const sendRestore = (ids: string[]) => send(ids, () => RESTORED, 'restore', { ids });
-  const undoable = { label: t('撤销', 'Undo'), run: () => latest.current.undo() };
+  const undoable = (step: Step) => ({ label: t('撤销', 'Undo'), run: () => latest.current.undo(step) });
 
   async function archive(ids: string[]) {
     if (!canEdit || !ids.length) return;
     const mine = ids.filter((id) => !find(id)!.archived_at);
     // The next candidate takes the place of the archived one, so many can be gone through one after another.
     const gone = view === 'details' ? !!at && ids.includes(at) : view === 'overview';
-    const index = row.indexOf(view === 'details' ? at! : ids[ids.length - 1]);
+    const from = view === 'details' ? at! : ids[ids.length - 1];
+    const line = view === 'overview' && movable.includes(from) ? faces : row;
+    const index = line.indexOf(from);
     const next =
-      row.slice(index + 1).find((id) => !ids.includes(id)) ??
-      row
+      line.slice(index + 1).find((id) => !ids.includes(id)) ??
+      line
         .slice(0, Math.max(0, index))
         .reverse()
         .find((id) => !ids.includes(id));
     setScreen({ ...now, picked: without(picked, ids), at: gone ? (next ?? null) : at });
     if (!mine.length) return tellArchived(ids);
-    const step: Step = { action: 'archive', ids: mine, before: now, reasons: {} };
+    const step: Step = { at: Date.now(), of: comparison, action: 'archive', ids: mine, before: now, reasons: {} };
     history.current.push(step);
-    const safe = mine.some((id) => find(id)!.in_trip !== 'none');
-    notify(
-      'success',
-      t(
-        `已归档${several(mine)}${safe ? '，行程中的内容不受影响' : ''}`,
-        `Archived ${several(mine)}${safe ? '. What is in the trip stays' : ''}`,
-      ),
-      undoable,
-    );
+    const names = several(among(comparison, mine));
+    notify('success', t(`已归档${names}`, `Archived ${names}`), undoable(step));
     const answer = await sendArchive(mine);
     if (!answer) return forget(mine, (other) => other === step);
     // Somebody else was first: their record stands, and it is not mine to undo.
     const theirs = answer.filter(({ archived_by }) => archived_by !== me).map(({ id }) => id);
     if (!theirs.length) return;
     forget(theirs, (other) => other === step);
-    latest.current.tellArchived(theirs);
+    const filings = new Map(answer.map((one) => [one.id, one]));
+    latest.current.tellArchived(theirs, { ...comparison, candidates: candidates.map((one) => ({ ...one, ...filings.get(one.id) })) });
   }
-  async function restore(ids: string[]) {
-    const back = ids.filter((id) => find(id)?.archived_at);
-    if (!canEdit || !back.length) return;
-    const reasons = Object.fromEntries(back.map((id) => [id, find(id)!.archive_reason]));
-    const step: Step = { action: 'restore', ids: back, before: now, reasons };
+  async function restore(ids: string[], then = comparison) {
+    const gone = among(then, ids).filter(({ archived_at }) => archived_at);
+    if (!canEdit || !gone.length) return;
+    const back = gone.map(({ id }) => id);
+    const reasons = Object.fromEntries(gone.map(({ id, archive_reason }) => [id, archive_reason]));
+    const step: Step = { at: Date.now(), of: then, action: 'restore', ids: back, before: now, reasons };
     history.current.push(step);
     notify(
       'success',
       t(
-        `已恢复${several(back)}，分数和理由均已保留`,
-        `Restored ${several(back)} with ${back.length > 1 ? 'their' : 'its'} scores and reasons`,
+        `已恢复${several(gone)}，分数和理由均已保留`,
+        `Restored ${several(gone)} with ${back.length > 1 ? 'their' : 'its'} scores and reasons`,
       ),
-      undoable,
+      undoable(step),
     );
     if (!(await sendRestore(back))) forget(back, (other) => other === step);
   }
-  // Only the candidates of that step go back; whatever else changed meanwhile, by anyone, stays.
-  async function undo() {
-    if (!canEdit) return;
+  // Only the candidates of that step go back; whatever else changed meanwhile, by anyone, stays. A notice names its own step, and
+  // otherwise it is the last one that is not on its way back already.
+  async function undo(own?: Step) {
+    if (!canEdit || own?.undoing) return;
     // What is deleted can be neither archived nor restored any more.
-    const step = history.current.filter((one) => !one.undoing && one.ids.some((id) => find(id))).at(-1);
-    if (!step) return notify('success', t('没有可撤销的操作', 'Nothing to undo'));
+    const left = (one: Step) => among(one.of, one.ids);
+    const step = own ?? history.current.filter((one) => !one.undoing && left(one).length).at(-1);
+    const whole = other.current;
+    if (!own && whole && !whole.undoing && whole.at > (step?.at ?? 0)) return whole.undo();
+    const all = step ? left(step) : [];
+    if (!step || !all.length) return notify('success', t('没有可撤销的操作', 'Nothing to undo'));
     const { action, before, reasons } = step;
-    const ids = step.ids.filter((id) => find(id));
+    const ids = all.map(({ id }) => id);
     // It keeps its place until TREK has answered, so that a failed one can be tried again in its turn.
     step.undoing = true;
     if (action === 'archive' && before.of === stored.id && (before.view === view || view === 'overview'))
       setScreen({ ...before, view });
-    notify('success', t(`已撤销：${several(ids).trim()}`, `Undone: ${several(ids)}`));
+    notify('success', t(`已撤销：${several(all).trim()}`, `Undone: ${several(all)}`));
     const undone = await (action === 'archive' ? sendRestore(ids) : sendArchive(ids, reasons));
     if (undone) history.current = history.current.filter((other) => other !== step);
     else step.undoing = false;
@@ -247,10 +277,24 @@ export function useBoard({
     if (taken.length) tellArchived(taken);
   });
 
+  // Puts these behind so many of the others; those that are chosen have a place of their own.
+  function place(ids: string[], to: number) {
+    const next = moved(movable, movable.filter((id) => ids.includes(id)), to);
+    if (next.join() === movable.join()) return;
+    const left = [...next];
+    onArrange(candidates.map(({ id }) => (movable.includes(id) ? left.shift()! : id)));
+    return next;
+  }
+  // Where a card went by key or button, for whoever cannot see it.
+  const [told, setTold] = useState('');
+
+  const title = chosen.length ? chosenText() : '';
   const actions = {
     open: (id: string) => go({ view: 'details', at: id }),
     // The selection stays, so the same comparison is one step away.
     back: () => go({ view: 'overview' }),
+    // With what was chosen last in front.
+    present: () => go({ view: 'overview', at: null }),
     leave(id: string) {
       if (view !== 'compare') return go({ view: 'overview' });
       go({ picked: without(picked, [id]) });
@@ -274,14 +318,29 @@ export function useBoard({
     placeOf: (id: string) => picked.indexOf(id),
     // To another place among the compared ones.
     move(id: string, to: number) {
-      if (to >= 0 && to < picked.length) go({ picked: moved(picked, id, to) });
+      if (to >= 0 && to < picked.length) go({ picked: moved(picked, [id], to) });
     },
+    place,
+    // As many places on or back, or as far as it goes.
+    shift(ids: string[], by: number) {
+      const going = movable.filter((id) => ids.includes(id));
+      const to = Math.max(0, Math.min(movable.length - going.length, movable.indexOf(going[0]) + by));
+      const next = going.length ? place(going, to) : undefined;
+      if (!next) return;
+      const { name } = find(going[0])!;
+      setTold(t(`${name}：第 ${to + 1} 个，共 ${next.length} 个`, `${name}: ${to + 1} of ${next.length}`));
+    },
+    // What is chosen by now, in words.
+    said: () => title,
     browse: () => go({ view: 'archive' }),
+    // To the next one of the open stack, or in the overview of the chosen ones.
     step(by: number) {
-      const index = row.indexOf(at!) + by;
-      const id = goesRound(row.length) ? row.at(index % row.length) : row[index];
+      const [ids, now] = view === 'overview' ? [chosen, front] : [row, at];
+      const index = ids.indexOf(now!) + by;
+      const id = goesRound(ids.length) ? ids.at(index % ids.length) : ids[index];
       if (id) go({ at: id });
     },
+    bring: (id: string) => go({ at: id }),
     archive,
     restore,
     undo,
@@ -292,6 +351,7 @@ export function useBoard({
   // Cards and notices hold on to one set of functions, which always reach the latest state.
   const latest = useRef(actions);
   latest.current = actions;
-  return { ...actions, latest, comparison, view, at, picked, row, archived, active: unarchived(candidates) };
+  const cards = { row, plain, chosen, front, faces, movable, archived, active: unarchived(candidates) };
+  return { ...actions, ...cards, latest, comparison, view, at, picked, title, told };
 }
 export type BoardState = ReturnType<typeof useBoard>;

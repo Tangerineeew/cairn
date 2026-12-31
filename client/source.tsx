@@ -39,7 +39,7 @@ export function SourceInput({ label, sources, value, onChange }: SourceProps) {
   const drawn = <T extends { id: string }>(options: T[]) =>
     options.map((option) => ({ ...option, icon: <Logo source={option.id} room /> }));
   const likely = drawn(offered(sources));
-  const all = drawn(searchable(sources.used));
+  const all = drawn(searchable(sources));
   const found = wanted.trim() ? matching(all, wanted) : likely;
   // Marked however it was written.
   const chosen = found.find(({ id }) => value && sourceKey(id) === sourceKey(value))?.id;

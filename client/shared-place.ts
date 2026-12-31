@@ -2,7 +2,7 @@ import { pointOf } from './maps';
 import { sharedText, titleIn } from './share-text';
 import { fromAmap } from '../shared/gcj.cjs';
 import { regionAt } from '../shared/regions.cjs';
-import { LENGTHS } from '../shared/values.cjs';
+import { LENGTHS, readEmail, readPhone } from '../shared/values.cjs';
 import { isMap, platformOf } from '../shared/platforms.cjs';
 import type { PageInfo } from '../shared/page-info.cjs';
 
@@ -12,7 +12,11 @@ import type { PageInfo } from '../shared/page-info.cjs';
 // `far`: the coordinates are beyond what there is, as when they are the wrong way round. `shifted`: Google draws mainland China displaced.
 // `centre`: there is only the middle of the map.
 type Doubt = 'far' | 'shifted' | 'centre';
-export type Shared = Pick<PageInfo, 'name' | 'address' | 'lat' | 'lng' | 'rating'> & { url: string; text: boolean; doubt?: Doubt };
+export type Shared = Pick<PageInfo, 'name' | 'address' | 'lat' | 'lng' | 'phone' | 'email' | 'rating'> & {
+  url: string;
+  text: boolean;
+  doubt?: Doubt;
+};
 export type Unread = 'several' | 'unknown';
 
 // More than any app shares.
@@ -24,7 +28,9 @@ export const isLink = (text: string) => /^https?:\/\/\S+$/i.test(text.trim()) &&
 const MAP = String.raw`(?:지도|맵|地图|地圖|マップ|\bmaps?\b)`;
 const TAG = new RegExp(String.raw`^\s*[[【(（][^\]】)）]*${MAP}[^\]】)）]*[\]】)）]\s*`, 'i');
 const HEADER = new RegExp(String.raw`^(?:naver|네이버|google|구글|谷歌|高德|amap|gaode|kakao|카카오)?\s*${MAP}$`, 'i');
-const LABEL = /^(?:(地址|地點|住所|주소|address)|(名称|名稱|店名|이름|name)|(?:电话|電話|전화|tel|phone|营业时间|営業時間|영업시간|hours))\s*[:：]\s*/i;
+const LABEL = /^(?:(地址|地點|住所|주소|address)|(名称|名稱|店名|이름|name)|(电话|電話|전화|tel|phone)|(邮箱|電子郵件|邮件|이메일|メール|e-?mail)|(?:营业时间|営業時間|영업시간|hours))\s*[:：]\s*/i;
+// Without a word for it, only a number that is dialled as it stands: a postcode is shorter.
+const CALL = /^(?=[+0])(?:[\s()-]*[+\d]){9,}[\s()-]*$/;
 const PIN = /^(?:dropped pin|已放置的图钉|標示的位置|마커로 표시된 위치)$/i;
 const RATING = /(\d(?:\.\d)?)\s*[★⭐]|(?:[★⭐☆]+|评分|評分|별점|평점|\brating)\s*[:：]?\s*(\d(?:\.\d)?)(?![\d.,]*\d)(?:\s*\/\s*(5|10)(?!\d))?/iu;
 // What is neither a name nor an address: a heading, a price, a score or a number to call.
@@ -74,12 +80,16 @@ const clean = (text: string) =>
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '');
 
 function placeIn(text: string) {
-  let [name, address] = ['', ''];
+  let [name, address, phone, email] = ['', '', '', ''];
   const rest: { text: string; address: number }[] = [];
   for (const raw of text.split('\n').flatMap((line) => parted(line.replace(TAG, '').trim()))) {
     const line = raw.trim();
     const label = LABEL.exec(line);
-    const said = titleIn(label ? line.slice(label[0].length) : line)?.trim();
+    const words = label ? line.slice(label[0].length) : line;
+    if (label?.[3] || CALL.test(line)) phone ||= readPhone(words);
+    if (label ? label[4] : line.includes('@')) email ||= readEmail(words);
+    if (words === email) continue;
+    const said = titleIn(words)?.trim();
     if (!said) continue;
     if (label?.[1]) address ||= said;
     else if (label?.[2]) name ||= said;
@@ -99,7 +109,7 @@ function placeIn(text: string) {
   name ||= [...before, ...after].find((line) => (address ? line.address < 2 : !line.address))?.text ?? '';
   const found = RATING.exec(text);
   const [score, max] = [Number(found?.[1] ?? found?.[2] ?? 0), Number(found?.[3] ?? 5)];
-  return { name, address, rating: score > 0 && score <= max ? { score, max, count: null } : null };
+  return { name, address, phone, email, rating: score > 0 && score <= max ? { score, max, count: null } : null };
 }
 
 // `address` only where the link keeps it apart from the name.
@@ -159,10 +169,11 @@ function inLink(url: string) {
   return { name, address: found, lat: point ? exact(point.lat) : null, lng: point ? exact(point.lng) : null, doubt };
 }
 // What was written comes before what the link says.
-const joined = (url: string, told: Pick<Shared, 'name' | 'address' | 'rating' | 'text'>, link: string): Shared => {
+const joined = (url: string, told: Pick<Shared, 'name' | 'address' | 'phone' | 'email' | 'rating' | 'text'>, link: string): Shared => {
   const linked = inLink(link);
   const [name, address] = (['name', 'address'] as const).map((part) => (told[part] || linked[part]).slice(0, LENGTHS[part]));
-  return { ...linked, url, name, address, rating: told.rating, text: told.text };
+  const { phone, email, rating, text } = told;
+  return { ...linked, url, name, address, phone, email, rating, text };
 };
 // The same with what is said by the address a short link leads to. The link stays the one that was pasted: the other names who shared it.
 export const ledTo = (shared: Shared, target: string) => joined(shared.url, shared, target);

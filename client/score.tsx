@@ -17,6 +17,7 @@ const SIZES = { '--thumb': `${THUMB}px`, '--dot': `${DOT}px` } as CSSProperties;
 // `rest` leaves out what the card already says below its picture: the average, or that someone objects.
 export function Standing({ candidate, members, rest }: { candidate: Candidate; members: Member[]; rest?: boolean }) {
   const { average, scored, refused } = tally(candidate, members);
+  if (!members.length) return null;
   return (
     <span className="standing">
       {average !== null && (refused || !rest) && (
@@ -46,7 +47,7 @@ function queued(candidate: Candidate, props: BoardProps, change: OpinionChange) 
 export function Scores({ candidate, props, dense }: { candidate: Candidate; props: BoardProps; dense?: boolean }) {
   const { members } = props;
   const mine = candidate.opinions.find(({ user_id }) => user_id === props.me);
-  const me = members.find(({ id }) => id === props.me)!;
+  const me = members.find(({ id }) => id === props.me);
   const top = inWords(bookingType(props.comparison.type).top);
   // What the hand is on, kept apart from what is stored, so a refresh meanwhile cannot move it.
   const [draft, setDraft] = useState<number | null>(null);
@@ -88,11 +89,13 @@ export function Scores({ candidate, props, dense }: { candidate: Candidate; prop
     return Math.max(0, Math.min(10, Math.round(along * 10)));
   }
 
+  // The owner of the trip, looking after one that is for others.
+  if (!me) return null;
   const said = score === null ? t('未打分', 'Not scored') : t(`${score} 分`, `${score} out of 10`);
   return (
     <div className="scores" style={SIZES}>
       <div className="myscore">
-        <Avatar member={me} members={members} />
+        <Avatar member={me} />
         {score === null ? (
           <span className="hint">{t('拖动滑块打分', 'Drag to score')}</span>
         ) : (
@@ -126,7 +129,7 @@ export function Scores({ candidate, props, dense }: { candidate: Candidate; prop
       )}
       <div
         className={`slide${score === null ? ' blank' : ''}`}
-        style={{ '--mine': colourOf(me, members), '--share': (score ?? 0) / 10 } as CSSProperties}
+        style={{ '--mine': colourOf(me), '--share': (score ?? 0) / 10 } as CSSProperties}
         onMouseDown={(event) => event.preventDefault()}
         onPointerDown={(event) => {
           if (event.button || !event.isPrimary) return;
@@ -202,6 +205,26 @@ function MyReason({ candidate, props, saved }: { candidate: Candidate; props: Bo
   );
 }
 
+// What everyone who did gave, in one line as long as there is room.
+export function Given({ candidate, members }: { candidate: Candidate; members: Member[] }) {
+  const given = members.flatMap((member) => {
+    const opinion = candidate.opinions.find(({ user_id }) => user_id === member.id);
+    return opinion ? [{ member, score: opinion.score }] : [];
+  });
+  if (!given.length) return null;
+  return (
+    <ul className="given" aria-label={t('大家的打分', 'Scores')}>
+      {given.map(({ member, score }) => (
+        <li key={member.id}>
+          <Avatar member={member} />
+          <span className="hide">{member.name}</span>
+          <b className={score === 0 ? 'refused' : ''}>{score}</b>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // What the others gave: their scores on one scale, as wide as the slider, and then each with its reason.
 export function Others({ candidate, props, folds }: { candidate: Candidate; props: BoardProps; folds?: boolean }) {
   const { members, me } = props;
@@ -217,7 +240,7 @@ export function Others({ candidate, props, folds }: { candidate: Candidate; prop
     <ul className="given">
       {others.map(({ member, opinion }) => (
         <li key={member.id}>
-          <Avatar member={member} members={members} />
+          <Avatar member={member} />
           {opinion ? (
             <b className={opinion.score === 0 ? 'refused' : ''}>{opinion.score}</b>
           ) : (
@@ -236,7 +259,6 @@ export function Others({ candidate, props, folds }: { candidate: Candidate; prop
             <Avatar
               key={member.id}
               member={member}
-              members={members}
               style={{ '--share': score / 10, '--lane': lane[index] } as CSSProperties}
             />
           ))}

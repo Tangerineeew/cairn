@@ -7,11 +7,14 @@ const SELECTABLE = ['choice', 'tags'];
 const TAX = ['unknown', 'included', 'excluded'];
 // The types whose values have a lowest and a highest.
 const RANKED = ['number', 'stars', 'money', 'rating', 'date'];
+// What the candidates can be sorted by. The first is what everybody starts from, the last is a member's own order.
+const SORTS = ['average', 'price', 'rating', 'added', 'custom'];
 // How many stars there are to give. None at all is the same as not filled in.
 const STARS = 5;
 // The highest full score a rating may have.
 const MAX_SCORE = 1000;
-// The most characters each text takes. TREK takes no more than this for the name, address, website and notes of a place.
+// The most characters each text takes. TREK takes no more than this for the name, address, website, phone, email and
+// notes of a place.
 const LENGTHS = {
   title: 120,
   label: 60,
@@ -21,6 +24,8 @@ const LENGTHS = {
   url: 2000,
   website: 500,
   address: 500,
+  phone: 50,
+  email: 254,
   notes: 1000,
   text: 1000,
   source: 80,
@@ -65,6 +70,25 @@ const isHttp = (value) => {
     return false;
   }
 };
+// The same rule as `isEmail` in shared/src/place/place-hours.ts of TREK 5.3.1, which refuses a whole place for one that breaks it.
+function isEmail(value) {
+  const at = value.indexOf('@');
+  return at > 0 && at === value.lastIndexOf('@') && !/\s/.test(value) && value.slice(at + 2, -1).includes('.');
+}
+// What a place of the trip takes, trimmed. A number to call is not checked any further, as in TREK: people write extensions and hours to
+// it.
+const checkPhone = (value) => string(value, LENGTHS.phone);
+const checkEmail = (value) => {
+  const email = string(value, LENGTHS.email);
+  return email && isEmail(email) ? email : undefined;
+};
+// The same from a page or a shared text, or nothing: half a number is worse than none. A page may have a list of them, or a link.
+const firstOf = (value) => (Array.isArray(value) ? value[0] : value);
+const readPhone = (value) => {
+  const phone = checkPhone(String(firstOf(value) ?? '').replace(/^\s*tel:/i, '').replace(/\s+/g, ' ')) ?? '';
+  return /(?:\d\D*){5}/.test(phone) ? phone : '';
+};
+const readEmail = (value) => checkEmail(String(firstOf(value) ?? '').replace(/^\s*mailto:/i, '')) ?? '';
 // The link as a place in the trip gets it, or null for none. What makes one too long is its query, which the page can do without.
 function websiteOf(link) {
   if (!link || link.length <= LENGTHS.website) return link || null;
@@ -131,6 +155,7 @@ module.exports = {
   TYPES,
   SELECTABLE,
   RANKED,
+  SORTS,
   STARS,
   MAX_SCORE,
   LENGTHS,
@@ -141,6 +166,10 @@ module.exports = {
   whole,
   isDate,
   isHttp,
+  checkPhone,
+  checkEmail,
+  readPhone,
+  readEmail,
   websiteOf,
   optional,
   checkValue,

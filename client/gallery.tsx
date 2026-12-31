@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Dots, Icon, tip } from './ui';
+import { calm } from './motion';
 import { pictureName } from './booking-type';
 import { usePicture } from './pictures';
 import { isRtl, t } from './i18n';
@@ -157,8 +158,7 @@ export function Viewer({
   const picture = pictures[now];
   const go = (to: number, behavior: ScrollBehavior = 'smooth') => {
     if (!pictures[to]) return;
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    slides.current!.children[to].scrollIntoView?.({ behavior: calm ? 'instant' : behavior, block: 'nearest', inline: 'start' });
+    slides.current!.children[to].scrollIntoView?.({ behavior: calm() ? 'instant' : behavior, block: 'nearest', inline: 'start' });
     setAt(to);
   };
   useLayoutEffect(() => {

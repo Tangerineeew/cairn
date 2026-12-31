@@ -1,0 +1,17 @@
+export type Span = { open?: string; close?: string };
+export type Meal = 'lunch' | 'dinner';
+export type Meals = Partial<Record<Meal, Span>>;
+export type OpenDay = { closed: boolean } & Span & Meals;
+export type Week = OpenDay[];
+export const DAYS: number;
+export const MEALS: Meal[];
+export const ALL_DAY: Required<Span>;
+export function isAllDay(span: Span): boolean;
+export function isSplit(day: OpenDay): boolean;
+export function isBlank(day: OpenDay): boolean;
+export function clashOf(day: Meals): 'lunch.close' | 'dinner.open' | 'dinner.close' | undefined;
+export function checkWeek(value: unknown): Week | null | undefined;
+export function joined(meals: Meals): Span;
+export function parted(span: Span): Meals;
+export function placeHours(week: Week | null): string | null;
+export function runsOf(week: Week): { from: number; to: number; day: OpenDay }[];

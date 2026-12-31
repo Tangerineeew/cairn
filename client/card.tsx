@@ -1,19 +1,22 @@
 import { memo, useState, type CSSProperties, type ReactNode } from 'react';
 import { composing, cut, Dots, Icon, Mend, Menu, pressed, tip } from './ui';
 import { Photo, PictureBar, type Look } from './gallery';
-import { plainValue, ShownValue, termsLabel } from './values';
-import { Others, Scores, Standing } from './score';
-import { halvesOf, judge, longest, tally, valueIn, type Reason } from './derive';
+import { plainValue, PriceNote, ShownValue, termsLabel } from './values';
+import { Given, Others, Scores, Standing } from './score';
+import { halvesOf, judge, longest, memberName, tally, valueIn, type Reason } from './derive';
 import { mapLinks } from './maps';
+import { Contact, contacts } from './contact';
 import { Site } from './source';
 import { count, notedOn, t } from './i18n';
-import { criterionName, CriterionIcon, timesLabel, timesText } from './booking-type';
+import { criterionName, CriterionIcon, timesLabel } from './booking-type';
+import { whenText } from './comparisons';
+import { timesOf } from './hours';
 import { bookingType } from '../shared/booking-types.cjs';
 import { siteOf } from '../shared/platforms.cjs';
 import { AUTO, isShared, settled } from '../shared/lines.cjs';
 import type { BoardProps } from './context';
 import { LENGTHS } from '../shared/values.cjs';
-import type { Candidate, Criterion, Money } from './api';
+import type { Candidate, Comparison, Criterion, Money } from './api';
 
 // `open` is the one in front in the details, `stack` those behind it, `head` a long card in a comparison and `tile` a small one
 // above its rows.
@@ -21,6 +24,8 @@ export type Shape = 'grid' | 'open' | 'stack' | 'head' | 'tile' | 'archived';
 // Stable for the life of the board, so a card only renders again when something about it changed.
 export type Act = {
   open: (id: string) => void;
+  // To the front of those that were chosen.
+  bring: (id: string) => void;
   leave: (id: string) => void;
   pick: (id: string) => void;
   archive: (id: string) => void;
@@ -34,7 +39,7 @@ export type Act = {
   register: (id: string, element: HTMLElement | null) => void;
 };
 
-const website = (url: string) => ({ label: t('原网页', 'Website'), run: () => window.trek.openExternal(url) });
+const website = (url: string) => ({ label: t('原网页', 'Website'), icon: 'open' as const, run: () => window.trek.openExternal(url) });
 const maps = (candidate: Candidate) => {
   const links = mapLinks(candidate);
   return [
@@ -43,6 +48,12 @@ const maps = (candidate: Candidate) => {
     { label: t('高德地图', 'Amap'), run: () => window.trek.openExternal(links.amap) },
   ];
 };
+
+// In an archived comparison only the place counts, so one whose booking is missing is as done as it can be there.
+const added = ({ in_trip: at }: Candidate, { filed_at: filed }: Comparison) => at === 'done' || (!!filed && at === 'partial');
+const InTrip = ({ candidate }: { candidate: Candidate }) => (
+  <span className="chip good">{candidate.chosen ? t('已加入行程', 'In the trip') : t('已添加地点', 'Place added')}</span>
+);
 
 export function ChooseButton({
   candidate,
@@ -53,7 +64,9 @@ export function ChooseButton({
   props: BoardProps;
   primary?: boolean;
 }) {
-  if (candidate.in_trip === 'done') return <span className="chip good">{t('已加入行程', 'In the trip')}</span>;
+  const { filed_at: filed } = props.comparison;
+  // What is only a place so far can still be chosen once its comparison is restored.
+  if (candidate.chosen || (filed && added(candidate, props.comparison))) return <InTrip candidate={candidate} />;
   if (!props.canEdit || candidate.archived_at) return null;
   return (
     <button
@@ -61,7 +74,7 @@ export function ChooseButton({
       className={`trek-btn choose ${primary ? 'trek-btn--primary' : 'trek-btn--secondary'}`}
       onClick={() => props.onSelect(candidate)}
     >
-      {candidate.in_trip === 'partial' ? t('继续加入', 'Finish adding') : t('选定', 'Choose')}
+      {filed ? t('添加地点', 'Add place') : candidate.in_trip === 'partial' ? t('继续加入', 'Finish adding') : t('选定', 'Choose')}
     </button>
   );
 }
@@ -70,14 +83,14 @@ export function ChooseButton({
 function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' | 'price'>) {
   const { comparison, rates, canEdit, onEdit, basis } = props;
   const type = bookingType(comparison.type);
-  const times = timesText(candidate, type);
   // Of a criterion that reads as a word or two.
   const textOf = (criterion: Criterion) => {
     if (criterion.type === 'bool') return '';
     const short = ['number', 'text'].includes(criterion.type) && criterion.id in candidate.values;
     return short ? plainValue(criterion, candidate.values[criterion.id]) : null;
   };
-  const facts: { part: string; line: string; label: string; icon: ReactNode; shown: ReactNode; text?: string | null }[] = [
+  type Fact = { part: string; seldom?: boolean; line: string; label: string; icon: ReactNode; shown: ReactNode; text?: string | null };
+  const facts: Fact[] = [
     ...comparison.criteria.map((criterion) => ({
       part: criterion.id,
       line: criterion.line,
@@ -98,8 +111,12 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
         />
       ),
     })),
-    { part: 'times', line: AUTO, icon: <Icon name="clock" />, label: timesLabel(), shown: times && <Dots text={times} /> },
+    { part: 'times', line: AUTO, icon: <Icon name="clock" />, label: timesLabel(), shown: timesOf(candidate, type) },
     { part: 'address', line: AUTO, icon: <Icon name="map" />, label: t('地址', 'Address'), shown: candidate.address },
+    ...contacts().map(({ of, ...one }) => {
+      const text = of(candidate);
+      return { ...one, line: AUTO, seldom: true, shown: text && <Contact label={one.label} text={text} /> };
+    }),
     { part: 'notes', line: AUTO, icon: <Icon name="note" />, label: t('备注', 'Notes'), shown: candidate.notes },
     {
       part: 'website',
@@ -115,7 +132,7 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
     },
   ];
   const blank = [
-    ...facts.filter(({ shown }) => !shown),
+    ...facts.filter(({ shown, seldom }) => !shown && !seldom),
     ...(candidate.lat === null ? [{ part: 'coordinates', icon: <Icon name="map" />, label: t('坐标', 'Coordinates') }] : []),
   ];
   // Of a line, as many as are filled in; one that is left alone there stands as any other.
@@ -186,6 +203,36 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
   );
 }
 
+// What was chosen says more than the others: when, where, what everyone thought of it, and the way to it in the trip.
+function About({ candidate, props, inert }: Pick<Props, 'candidate' | 'props'> & { inert: boolean }) {
+  const { trip, comparison, members } = props;
+  const { address, place_id: place } = candidate;
+  const when = whenText(candidate, comparison);
+  return (
+    <div className="lead-text" inert={inert}>
+      {when && (
+        <p>
+          <Icon name="calendar" />
+          <span>{when}</span>
+        </p>
+      )}
+      {address && (
+        <p>
+          <Icon name="map" />
+          <span>{address}</span>
+        </p>
+      )}
+      <Given candidate={candidate} members={members} />
+      {place !== null && (
+        <button type="button" className="tool quiet" onClick={() => window.trek.navigate(`/trips/${trip}?tab=plan&place=${place}`)}>
+          {t('在行程中查看', 'View in the trip')}
+          <Icon name="next" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // Everything else for one of the compared candidates. The long cards have buttons of their own to edit it and to take it `out`.
 export function MoreMenu({
   candidate,
@@ -201,15 +248,15 @@ export function MoreMenu({
       label={t(`${name} 的更多操作`, `More for ${name}`)}
       icon="more"
       items={[
-        { label: t('查看详情', 'View details'), run: () => act.open(id) },
-        ...(first ? [] : [{ label: t('向前移动', 'Move earlier'), run: () => act.move(id, -1) }]),
-        ...(last ? [] : [{ label: t('向后移动', 'Move later'), run: () => act.move(id, 1) }]),
-        ...(out && props.canEdit ? [{ label: t('编辑', 'Edit'), run: () => props.onEdit(candidate) }] : []),
+        { label: t('查看详情', 'View details'), icon: 'expand', run: () => act.open(id) },
+        ...(first ? [] : [{ label: t('向前移动', 'Move earlier'), icon: 'back' as const, run: () => act.move(id, -1) }]),
+        ...(last ? [] : [{ label: t('向后移动', 'Move later'), icon: 'next' as const, run: () => act.move(id, 1) }]),
+        ...(out && props.canEdit ? [{ label: t('编辑', 'Edit'), icon: 'edit' as const, run: () => props.onEdit(candidate) }] : []),
         ...(link ? [website(link)] : []),
-        ...maps(candidate),
-        ...(out ? [{ label: t('移出对比', 'Remove from comparison'), run: () => act.leave(id) }] : []),
+        ...maps(candidate).map((one) => ({ ...one, icon: 'map' as const })),
+        ...(out ? [{ label: t('移出对比', 'Remove from comparison'), icon: 'close' as const, run: () => act.leave(id) }] : []),
         ...(props.canEdit
-          ? [{ label: t('归档', 'Archive'), run: () => act.archive(id), icon: <Icon name="archive" />, tone: 'file' as const }]
+          ? [{ label: t('归档', 'Archive'), icon: 'archive' as const, run: () => act.archive(id), tone: 'file' as const }]
           : []),
       ]}
     />
@@ -224,7 +271,7 @@ export function Taken({
   leave,
   named,
 }: Pick<Props, 'candidate' | 'props' | 'act'> & { leave?: string; named?: boolean }) {
-  const who = archiver(candidate, props);
+  const who = memberName(props.everyone, candidate.archived_by);
   const { id, name } = candidate;
   return (
     <p className="taken" role="status">
@@ -238,6 +285,7 @@ export function Taken({
         </button>
       )}
       <button type="button" className="tool quiet" onClick={() => act.leave(id)}>
+        <Icon name={leave ? 'back' : 'close'} />
         {leave ?? t('移出对比', 'Remove')}
       </button>
     </p>
@@ -254,7 +302,7 @@ function ArchiveNote({ candidate, props, act }: Pick<Props, 'candidate' | 'props
   return (
     <div className="meta">
       <p className="sub">
-        <Dots text={`${archiver(candidate, props)} · ${t(`${notedOn(at!)}归档`, notedOn(at!))}`} />
+        <Dots text={`${memberName(props.everyone, candidate.archived_by)} · ${t(`${notedOn(at!)}归档`, notedOn(at!))}`} />
       </p>
       {typed !== null ? (
         <input
@@ -291,6 +339,7 @@ function ArchiveNote({ candidate, props, act }: Pick<Props, 'candidate' | 'props
             aria-label={t(`永久删除 ${name}`, `Delete ${name} permanently`)}
             onClick={() => act.remove(id)}
           >
+            <Icon name="delete" />
             {t('永久删除…', 'Delete…')}
           </button>
         </div>
@@ -299,9 +348,6 @@ function ArchiveNote({ candidate, props, act }: Pick<Props, 'candidate' | 'props
   );
 }
 
-export const archiver = ({ archived_by: by }: Candidate, { members }: Pick<BoardProps, 'members'>) =>
-  members.find(({ id }) => id === by)?.name ?? t('已离开的成员', 'A former member');
-
 type Props = {
   candidate: Candidate;
   props: BoardProps;
@@ -309,6 +355,8 @@ type Props = {
   // The criterion shown as the price, and whether this candidate has the lowest one among those it is seen with.
   price?: Criterion;
   best: boolean;
+  // What was chosen, and larger than the others for that: held up, where it belongs, or behind another one.
+  lead?: 'up' | 'set' | 'behind';
   // Why its price does not compete for the lowest.
   reason?: Reason;
   picked: boolean;
@@ -327,7 +375,7 @@ type Props = {
 };
 
 export const Card = memo(function Card(all: Props) {
-  const { candidate, props, shape, price, best, reason, picked, first, last, carried, held, look, lacks, sharp, act } = all;
+  const { candidate, props, shape, price, lead, best, reason, picked, first, last, carried, held, look, lacks, sharp, act } = all;
   const { id, name } = candidate;
   const { members, rates, trip } = props;
   const amount = price && (candidate.values[price.id] as Money | undefined);
@@ -339,12 +387,16 @@ export const Card = memo(function Card(all: Props) {
     open: tip(picked ? t('移出对比', 'Remove from comparison') : t('加入对比', 'Add to comparison'), picked ? 'Space' : 'ArrowUp'),
     head: tip(t('移出对比', 'Remove from comparison'), 'ArrowDown'),
   }[shape as 'grid' | 'open' | 'head'];
+  const behind = shape === 'grid' && lead === 'behind';
+  const small = shape === 'grid' || shape === 'archived';
+  const verdict = { best, reasons: reason ? [reason] : [], converted: null };
   const cost = amount ? (
     <ShownValue
       criterion={price}
       value={amount}
-      // The open and the compared cards explain it in full below.
-      verdict={{ best, reasons: reason && shape !== 'open' && shape !== 'head' ? [reason] : [], converted: null }}
+      // The larger cards explain it in full below.
+      verdict={verdict}
+      small={small}
       base={rates.base}
       part="amount"
       view={props.basis}
@@ -374,6 +426,7 @@ export const Card = memo(function Card(all: Props) {
       className="card"
       data-id={id}
       data-shape={shape}
+      data-lead={shape === 'grid' ? lead : undefined}
       data-held={held}
       data-picked={(picked && shape !== 'head' && shape !== 'tile') || undefined}
       data-taken={(shape === 'tile' && candidate.archived_at) || undefined}
@@ -383,8 +436,11 @@ export const Card = memo(function Card(all: Props) {
           <Photo
             {...{ trip, candidate, look, lacks }}
             turns={turns || shape === 'stack' || shape === 'tile'}
-            sharp={turns && sharp}
+            sharp={(turns && sharp) || (!!lead && shape === 'grid')}
           />
+          {small && amount && (
+            <PriceNote criterion={price} price={amount} verdict={verdict} view={props.basis} guests={props.comparison.guests} />
+          )}
           <div className="info">
             <strong>{name}</strong>
             {shape !== 'tile' && (
@@ -394,6 +450,7 @@ export const Card = memo(function Card(all: Props) {
               </div>
             )}
           </div>
+          {lead && shape === 'grid' && <About candidate={candidate} props={props} inert={behind} />}
           {(shape === 'open' || shape === 'stack') && (
             <div className="leafwrap" inert={shape !== 'open'}>
               <Details candidate={candidate} props={props} price={price} />
@@ -409,9 +466,12 @@ export const Card = memo(function Card(all: Props) {
               ? t(`${name}，返回总览`, `${name}, back to overview`)
               : shape === 'archived'
                 ? t(`${name}，已归档`, `${name}, archived`)
-                : t(`查看 ${name} 的详情`, `View details of ${name}`)
+                : behind
+                  ? t(`翻到 ${name}`, `Turn to ${name}`)
+                  : t(`查看 ${name} 的详情`, `View details of ${name}`)
           }
-          onClick={() => (shape === 'open' ? act.leave(id) : shape !== 'archived' && act.open(id))}
+          tabIndex={behind ? -1 : undefined}
+          onClick={() => (shape === 'open' ? act.leave(id) : behind ? act.bring(id) : shape !== 'archived' && act.open(id))}
         />
         {shape === 'open' && candidate.pictures.length > 0 && (
           <button
@@ -435,11 +495,9 @@ export const Card = memo(function Card(all: Props) {
         {turns && (
           <PictureBar candidate={candidate} look={look} keyed={shape === 'open'} onLook={(picture) => act.look(id, picture)} />
         )}
-        {candidate.in_trip === 'done' && shape === 'grid' && (
-          <span className="chip good">{t('已加入行程', 'In the trip')}</span>
-        )}
+        {shape === 'grid' && !lead && added(candidate, props.comparison) && <InTrip candidate={candidate} />}
         {/* The same mark in the same corner everywhere: whether it is among those to compare. */}
-        {(shape === 'grid' || turns) && !taken && (
+        {((shape === 'grid' && !behind) || turns) && !taken && (
           <button
             type="button"
             className="pick"

@@ -1,7 +1,7 @@
 'use strict';
 
 const { fail } = require('./common.cjs');
-const { simplified } = require('./hans.cjs');
+const { plain } = require('./hans.cjs');
 const { fetchAllowed } = require('./fetch.cjs');
 const { toAmap, fromAmap } = require('../shared/gcj.cjs');
 const { LENGTHS, finite } = require('../shared/values.cjs');
@@ -26,8 +26,6 @@ const REASONS = [
   [['10004', '10010', '10014', '10015', '10019', '10020', '10021', '10029'], 'too many requests at once'],
 ];
 
-// Letters and digits only, in one script and one case.
-const plain = (text) => simplified(text.normalize('NFKC').toLowerCase()).replace(/[^\p{L}\p{N}]/gu, '');
 const pieces = (text) => text.split(/[^\p{L}\p{N}]+/u).map(plain).filter(Boolean);
 // A place may be written with its province, city or district before it, with or without what kind of area that is.
 const areasOf = ({ pname, cityname, adname }) =>
@@ -68,6 +66,9 @@ function placeOf(poi) {
     local: '',
     address: (area + textOf(poi.address)).slice(0, LENGTHS.address),
     ...fromAmap(lat, lng),
+    // Amap only sends these when asked for more than it does by itself.
+    phone: '',
+    email: '',
     source: 'amap',
   };
 }

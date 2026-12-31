@@ -6,13 +6,37 @@ import type { BoardState } from './use-board';
 
 export const cardButton = (id: string | null) => document.querySelector<HTMLElement>(`[data-id="${id}"] .hit`);
 
-// Letters stay where they are on the keyboard when another alphabet is set.
-const keyOf = ({ key, code }: KeyboardEvent) =>
+// Letters stay where they are on the keyboard when another alphabet is set, and so does the key with `/` and `?`.
+const keyOf = ({ key, code, shiftKey }: KeyboardEvent) =>
   /^[^\x00-\x7f]$/.test(key)
-    ? (/^Key([A-Z])$/.exec(code)?.[1] ?? (code === 'Slash' ? '?' : key)).toLowerCase()
+    ? (/^Key([A-Z])$/.exec(code)?.[1] ?? (code === 'Slash' ? (shiftKey ? '?' : '/') : key)).toLowerCase()
     : key.length === 1
       ? key.toLowerCase()
       : key;
+
+// An input method takes Enter, Space and letters while it composes, and what is open over the page has the keys to itself.
+const taken = (event: KeyboardEvent) =>
+  composing(event) || event.altKey || event.defaultPrevented || !!document.querySelector('dialog[open], .menu');
+// Typing and the score's slider keep every key to themselves.
+const typing = (target: Element) => !!target.closest('input, textarea, select, [contenteditable]');
+function useKeys(press: (event: KeyboardEvent) => void) {
+  const latest = useRef(press);
+  latest.current = press;
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => latest.current(event);
+    addEventListener('keydown', down);
+    return () => removeEventListener('keydown', down);
+  }, []);
+}
+// Those that work whether a comparison is open or not.
+export function usePageKeys(does: Record<string, false | (() => void)>) {
+  useKeys((event) => {
+    const run = does[keyOf(event)];
+    if (!run || taken(event) || typing(event.target as Element) || event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    if (!event.repeat) run();
+  });
+}
 
 export function useShortcuts(
   board: BoardState,
@@ -32,16 +56,13 @@ export function useShortcuts(
     cancel: () => boolean;
   },
 ) {
-  function press(event: KeyboardEvent) {
+  useKeys((event) => {
     const target = event.target as Element;
-    // An input method takes Enter, Space and letters while it composes.
-    if (composing(event) || event.altKey || event.defaultPrevented) return;
-    if (document.querySelector('dialog[open], .menu')) return;
+    if (taken(event)) return;
     if (event.key === 'Escape' && cancel()) return event.preventDefault();
-    // Typing and the score's slider keep every key to themselves.
-    if (target.closest('input, textarea, select, [contenteditable]')) return;
+    if (typing(target)) return;
     const key = keyOf(event);
-    const { view, at, picked, row, archived } = board;
+    const { view, at, picked, row, faces, front, chosen, archived } = board;
     // A key that is held down does its work once; only the arrows go on.
     const once = event.repeat && !key.startsWith('Arrow');
     if (event.metaKey || event.ctrlKey) {
@@ -51,23 +72,38 @@ export function useShortcuts(
     }
     const focused = document.activeElement?.closest<HTMLElement>('.card')?.dataset.id ?? null;
     const laid = view === 'overview' || view === 'archive';
-    const cards = view === 'archive' ? archived : view === 'compare' ? picked : row;
+    const cards = view === 'archive' ? archived : { overview: faces, details: row, compare: picked }[view];
     // The one that was open last, unless it has left the overview since.
-    const last = view === 'overview' && row.includes(at!) ? at : null;
+    const last = view === 'overview' && faces.includes(at!) ? at : null;
     const current = view === 'details' ? at : (focused ?? last);
     const index = cards.indexOf(current ?? '');
     const focus = (to: number) =>
       cardButton(cards[Math.max(0, Math.min(cards.length - 1, to))])?.focus({ preventScroll: !laid });
     // As many as stand beside each other in the first row.
-    const across = () => {
-      const tops = cards.map((id) => cardButton(id)!.getBoundingClientRect().top);
+    const across = (of = cards) => {
+      const tops = of.map((id) => cardButton(id)!.getBoundingClientRect().top);
       return tops.filter((top) => Math.abs(top - tops[0]) < 1).length;
     };
     const forward = rtl ? -1 : 1;
     const turn = (by: number) => {
       if (view === 'details') return event.shiftKey ? slide(by) : board.step(by);
       if (view === 'compare' && event.shiftKey) return focused ? board.move(focused, index + by) : undefined;
+      if (view === 'overview' && event.shiftKey) return focused ? board.shift([focused], by) : undefined;
+      if (view === 'overview' && chosen.length > 1 && current === front) return board.step(by);
       focus(index < 0 ? 0 : index + by);
+    };
+    // To the nearest one in the row above or below. What is chosen stands apart, so rows are told by where the cards are.
+    const rise = (by: number) => {
+      if (view === 'overview' && event.shiftKey) return focused ? board.shift([focused], by * across(board.movable)) : undefined;
+      if (index < 0) return focus(0);
+      const boxes = cards.map((id) => cardButton(id)!.getBoundingClientRect());
+      const [from, middle] = [boxes[index], ({ left, width }: DOMRect) => left + width / 2];
+      const far = ({ top }: DOMRect) => (top - from.top) * by;
+      const next = boxes
+        .map((box, to) => ({ to, row: far(box), aside: Math.abs(middle(box) - middle(from)) }))
+        .filter(({ row, aside }) => row > from.height || (row > 1 && aside <= from.width / 2))
+        .sort((a, b) => a.row - b.row || a.aside - b.aside)[0];
+      focus(next ? next.to : index + by * across());
     };
     // A button that has the focus keeps Enter and Space; a card passes them on.
     const free = !target.closest('button, a') || !!target.closest('.hit:not(.zoom)');
@@ -82,10 +118,10 @@ export function useShortcuts(
       ArrowLeft: () => turn(-forward),
       ArrowRight: () => turn(forward),
       ArrowUp: laid
-        ? () => focus(index - across())
+        ? () => rise(-1)
         : view === 'details' && !reading && (() => picked.includes(at!) || board.pick(at!)),
       ArrowDown: laid
-        ? () => focus(index < 0 ? 0 : index + across())
+        ? () => rise(1)
         : !reading && (() => (view === 'details' ? board.back() : focused && board.leave(focused))),
       Home: laid && (() => focus(0)),
       End: laid && (() => focus(cards.length - 1)),
@@ -108,14 +144,7 @@ export function useShortcuts(
     if (!run) return;
     event.preventDefault();
     if (!once) run();
-  }
-  const latest = useRef(press);
-  latest.current = press;
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => latest.current(event);
-    addEventListener('keydown', down);
-    return () => removeEventListener('keydown', down);
-  }, []);
+  });
 }
 
 export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit: boolean; onClose: () => void }) {
@@ -126,15 +155,17 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
     [['←', '→'], t('上一个、下一个', 'Previous, next')],
     [
       ['Shift+ArrowLeft', 'Shift+ArrowRight'].map(keyText),
-      t('在详情中切换图片；在对比中调整顺序', 'In details, turn the pictures; in a comparison, change the order'),
+      t('在详情中切换图片；在总览和对比中调整顺序', 'In details, turn the pictures; in the overview and a comparison, change the order'),
     ],
+    [['Shift+ArrowUp', 'Shift+ArrowDown'].map(keyText), t('在总览中移动一行', 'In the overview, move a row up or down')],
     [['Enter'], t('查看详情；在详情中返回总览', 'View details; in details, back to overview')],
     [[t('空格', 'Space')], t('选择或取消选择', 'Select or deselect')],
     [['↑'], t('在详情中加入对比', 'In details, add to comparison')],
     [['↓'], t('在详情中返回总览；在对比中移出', 'In details, back to overview; in a comparison, remove')],
     [['E'], t('编辑', 'Edit'), true],
-    [['A'], t('归档；在归档中恢复', 'Archive; in the archive, restore'), true],
-    [['S'], t('打开或关闭归档', 'Open or close the archive')],
+    [['A'], t('归档候选；在归档中恢复', 'Archive a candidate; in the archive, restore it'), true],
+    [['/'], t('搜索对比', 'Search comparisons')],
+    [['S'], t('打开或关闭归档的候选', 'Open or close the archived candidates')],
     [['Z', MAC ? '⌘ Z' : 'Ctrl Z'], t('撤销归档或恢复', 'Undo archiving or restoring'), true],
     [['Esc'], t('取消拖动、取消选择或返回', 'Cancel a drag, clear the selection, or go back')],
     [['?'], t('显示快捷键', 'Show shortcuts')],
@@ -142,7 +173,16 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
   const corner = isRtl() ? 'right' : 'left';
   const gestures: [string, string, boolean?][] = phone
     ? [
+        [
+          t('点顶部的对比名称', 'Tap the name of the comparison at the top'),
+          t('切换、搜索或新建对比', 'Switch, search or add comparisons'),
+        ],
         [t('点一个候选', 'Tap a candidate'), t('查看详情', 'View details')],
+        [t('在总览中按住候选再拖动', 'In the overview, hold a candidate, then drag it'), t('调整自己看到的顺序', 'Change the order you see')],
+        [
+          t('选定了几个时，左右滑动最上面的卡片', 'With several chosen, swipe the card at the top sideways'),
+          t('翻看其他已选定的候选', 'See the other chosen candidates'),
+        ],
         [t('点卡片以外的空白处', 'Tap beside the cards'), t('返回总览', 'Back to overview')],
         [t('在详情中上下拖动图片', 'In details, drag the picture up or down'), t('下一个、上一个候选', 'Next, previous candidate')],
         [t('在详情中左右滑动图片', 'In details, swipe the picture sideways'), t('切换图片', 'Turn the pictures')],
@@ -155,11 +195,16 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
         ],
         [
           t('按住候选再拖到左下角的废纸篓', `Hold a candidate, then drag it to the basket in the lower ${corner} corner`),
-          t('归档', 'Archive'),
+          t('归档这个候选', 'Archive it'),
           true,
         ],
       ]
     : [
+        [t('在总览中拖动候选', 'In the overview, drag a candidate'), t('调整自己看到的顺序', 'Change the order you see')],
+        [
+          t('选定了几个时，左右拖动最前面的卡片', 'With several chosen, drag the card in front sideways'),
+          t('翻看其他已选定的候选', 'See the other chosen candidates'),
+        ],
         [t('点击卡片以外的空白处', 'Click beside the cards'), t('返回总览', 'Back to overview')],
         [
           t('在详情中左右拖动图片，或用触控板横向滑动', 'In details, drag the picture or swipe sideways'),
@@ -168,7 +213,7 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
         [t('在详情中点击图片', 'In details, click the picture'), t('放大图片', 'Enlarge it')],
         [t('在对比中左右拖动图片', 'In a comparison, drag a picture sideways'), t('调整顺序', 'Change the order')],
         [t('在对比中将图片拖到底部', 'In a comparison, drag a picture to the bottom'), t('移出对比', 'Remove from comparison')],
-        [t('将候选拖到左下角的废纸篓', `Drag a candidate to the basket in the lower ${corner} corner`), t('归档', 'Archive'), true],
+        [t('将候选拖到左下角的废纸篓', `Drag a candidate to the basket in the lower ${corner} corner`), t('归档这个候选', 'Archive it'), true],
       ];
   const list = (lines: { how: ReactNode; does: string; edits?: boolean }[], kind: string) => (
     <dl className={kind}>

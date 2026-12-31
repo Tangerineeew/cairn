@@ -12,6 +12,7 @@ import {
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -30,11 +31,18 @@ export const composing = (event: ReactKeyboardEvent | KeyboardEvent) => {
 
 const COLOURS = ['#6d5bd0', '#0d7d55', '#b4532a', '#1d6fb8', '#a63d74', '#5f7327'];
 
-export const colourOf = (member: Member, members: Member[]) => COLOURS[members.indexOf(member) % COLOURS.length];
+export const colourOf = ({ place }: Pick<Member, 'place'>) => COLOURS[place % COLOURS.length];
 
-export function Avatar({ member, members, style }: { member: Member; members: Member[]; style?: CSSProperties }) {
+// `bare` is one with the name beside it.
+export function Avatar({ member, style, late, bare }: { member: Member; style?: CSSProperties; late?: boolean; bare?: boolean }) {
+  const hint = late ? t(`${member.name} 尚未完成打分`, `${member.name} is still scoring`) : member.name;
   return (
-    <span className="avatar" {...tip(member.name)} style={{ background: colourOf(member, members), ...style }}>
+    <span
+      className="avatar"
+      data-late={late || undefined}
+      {...(bare ? { 'aria-hidden': true } : tip(hint))}
+      style={{ background: colourOf(member), ...style }}
+    >
       {[...member.name][0]?.toUpperCase()}
     </span>
   );
@@ -55,15 +63,26 @@ const PATHS = {
   next: 'm9 5 7 7-7 7',
   check: 'm5 12.5 4.5 4.5L19 7.5',
   archive: LID + BIN,
+  // For a whole comparison, so that it is not taken for the basket of the candidates.
+  shelve: 'M4 4h16a1 1 0 0 1 1 1v2.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM5 8.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5M10 12.5h4',
   help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9.4 9.4a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 2M12 16.8h.01',
   criteria: 'M4 6h16M4 12h9M4 18h9M18 14v6M15 17h6',
   settings: 'M4 7h8M18 7h2M4 17h2M12 17h8M15 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM9 20a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   delete: 'M5 7h14M10 4h4l1 3H9zM7 7l.8 13h8.4L17 7M10.3 11.5l3.4 4.5M13.7 11.5l-3.4 4.5',
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   minus: 'M5 12h14',
+  copy: 'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2ZM4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2',
+  expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
+  compare: 'M5 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z',
+  filter: 'M4 7h16M7 12h10M10 17h4',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.3 15.3 20 20',
   down: 'm6 9 6 6 6-6',
   up: 'm6 15 6-6 6 6',
+  descending: 'M4 6h9M4 12h7M4 18h5M17.5 5v14M14 15.5l3.5 3.5 3.5-3.5',
+  ascending: 'M4 6h5M4 12h7M4 18h9M17.5 19V5M14 8.5 17.5 5 21 8.5',
+  move: 'M8 19V5M4.5 8.5 8 5l3.5 3.5M16 5v14M12.5 15.5 16 19l3.5-3.5',
+  first: 'm18 5-7 7 7 7M6 5v14',
+  last: 'm6 5 7 7-7 7M18 5v14',
   overview: 'M4.5 4h5a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-6a.5.5 0 0 1 .5-.5ZM14.5 4h5a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-6a.5.5 0 0 1 .5-.5ZM4.5 14h5a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5ZM14.5 14h5a.5.5 0 0 1 .5.5v5a.5.5 0 0 1-.5.5h-5a.5.5 0 0 1-.5-.5v-5a.5.5 0 0 1 .5-.5Z',
   restore: 'M4 12a8 8 0 1 0 2.35-5.65L4 8.5M4 4v4.5h4.5',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.8 5.2M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
@@ -71,6 +90,8 @@ const PATHS = {
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2',
   list: 'M10 6h11M10 12h11M10 18h11M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2',
   note: 'M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9ZM15 3v6h6M7 13h7M7 17h5',
+  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z',
+  mail: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM22 7l-9 5.7a2 2 0 0 1-2 0L2 7',
   calendar: 'M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 10h18',
 };
 export const Glyph = ({ path, name = '' }: { path: string; name?: string }) => (
@@ -112,6 +133,8 @@ export function Tips() {
   useEffect(() => {
     let timer = 0;
     let on: Element | null = null;
+    // Whether the focus is being moved by the keyboard. Once a pointer is used, it goes where the program puts it.
+    let keyed = false;
     const hide = () => {
       window.clearTimeout(timer);
       setNow(null);
@@ -128,21 +151,30 @@ export function Tips() {
         setNow({ text: text!, keys: element.getAttribute('aria-keyshortcuts') ?? undefined, box: element.getBoundingClientRect() });
       }, TIP_MS);
     };
-    const over = (event: PointerEvent) => event.pointerType === 'mouse' && point(event.target);
-    const focused = ({ target }: FocusEvent) => point((target as Element).matches(':focus-visible') ? target : null);
+    // Not `pointerover`, which also comes when something appears under a pointer that rests.
+    const moved = (event: PointerEvent) => event.pointerType === 'mouse' && point(event.target);
+    const focused = ({ target }: Event) => point(keyed && (target as Element).matches(':focus-visible') ? target : null);
     const away = [
-      ['pointerdown', hide],
-      ['keydown', hide],
+      ['pointerdown', () => ((keyed = false), hide())],
+      ['keydown', () => ((keyed = true), hide())],
       ['scroll', hide],
       ['wheel', hide],
     ] as const;
-    document.addEventListener('pointerover', over);
+    // Of a Tab that led into the frame from outside, only the release arrives here.
+    const entered = (event: KeyboardEvent) => {
+      if (keyed || event.key !== 'Tab') return;
+      keyed = true;
+      focused(event);
+    };
+    document.addEventListener('pointermove', moved);
     document.addEventListener('focusin', focused);
+    document.addEventListener('keyup', entered);
     for (const [name, run] of away) document.addEventListener(name, run, { capture: true, passive: true });
     return () => {
       hide();
-      document.removeEventListener('pointerover', over);
+      document.removeEventListener('pointermove', moved);
       document.removeEventListener('focusin', focused);
+      document.removeEventListener('keyup', entered);
       for (const [name, run] of away) document.removeEventListener(name, run, { capture: true });
     };
   }, []);
@@ -198,12 +230,28 @@ function show(next: Notice | null) {
 }
 const fade = () => {
   window.clearTimeout(fading);
-  fading = window.setTimeout(() => show(null), notice?.trouble || notice?.action ? 8000 : 3000);
+  // More than a few words take longer to read.
+  const lasting = notice && (notice.trouble || notice.action || notice.text.length > 30);
+  fading = window.setTimeout(() => show(null), lasting ? 8000 : 3000);
 };
 const hold = () => window.clearTimeout(fading);
 export function notify(level: 'success' | 'error', text: string, action?: Action) {
   show({ text, trouble: level === 'error', action });
   fade();
+}
+
+// The older way: the frame TREK runs a plugin in has no right to the newer one. What is copied stands next to `beside` for a moment, as a
+// dialog takes the focus back from anything outside it.
+export function copyText(text: string, beside: HTMLElement) {
+  const held = document.activeElement as HTMLElement | null;
+  const area = document.createElement('textarea');
+  area.value = text;
+  beside.after(area);
+  area.select();
+  const copied = document.execCommand('copy');
+  area.remove();
+  held?.focus({ preventScroll: true });
+  return copied;
 }
 
 // Something that can be undone stays while the pointer or the focus is on it.
@@ -247,12 +295,13 @@ export function Notices() {
   );
 }
 
-const LEAVE_MS = 160;
+export const LEAVE_MS = 160;
 const Leaving = createContext(false);
 
 // Keeps a closed dialog on screen just long enough to leave.
 export function Presence({ children }: { children: ReactNode }) {
   const last = useRef<ReactNode>(null);
+  const around = useContext(Leaving);
   const [, refresh] = useState(0);
   if (children) last.current = children;
   const leaving = !children && last.current !== null;
@@ -264,7 +313,7 @@ export function Presence({ children }: { children: ReactNode }) {
     }, LEAVE_MS);
     return () => window.clearTimeout(timer);
   }, [leaving]);
-  return <Leaving.Provider value={leaving}>{last.current}</Leaving.Provider>;
+  return <Leaving.Provider value={leaving || around}>{last.current}</Leaving.Provider>;
 }
 
 // Marks what cannot be left empty. A screen reader hears it from the field.
@@ -288,9 +337,11 @@ export function Dialog({
   tile,
   tint,
   wide,
+  asks,
   at,
   guard,
   action,
+  also,
   busy,
   saving,
   extra,
@@ -309,11 +360,15 @@ export function Dialog({
   tile: ReactNode;
   tint?: string;
   wide?: boolean;
+  // It only asks something, so it is as small as that.
+  asks?: boolean;
   // The part it is opened for, by its `data-part`.
   at?: string;
   // Everything entered. Once it differs from what it was first, closing asks.
   guard?: unknown;
   action?: string;
+  // The other answer to it.
+  also?: { label: string; run: () => void };
   // It cannot be saved yet, or what it holds is on its way and changes no more.
   busy?: boolean;
   saving?: boolean;
@@ -325,7 +380,8 @@ export function Dialog({
   drawer?: { open: boolean; close: () => void; content: ReactNode };
   onSave?: () => void;
   onClose: () => void;
-  children: ReactNode;
+  // `leave` first asks about what was entered, as closing does.
+  children: ReactNode | ((leave: (then: () => void) => void) => ReactNode);
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const leaving = useContext(Leaving);
@@ -389,7 +445,7 @@ export function Dialog({
     <dialog
       ref={ref}
       tabIndex={-1}
-      className={`${wide ? 'wider' : ''}${leaving ? ' leaving' : ''}`}
+      className={`${wide ? 'wider' : asks ? 'asks' : ''}${leaving ? ' leaving' : ''}`}
       inert={leaving}
       aria-label={title ? `${does} ${title}` : does}
       style={{ '--type': tint } as CSSProperties}
@@ -469,7 +525,7 @@ export function Dialog({
           </button>
         </header>
         <div className="body" inert={saving} onFocus={() => drawer?.open && drawer.close()}>
-          {children}
+          {typeof children === 'function' ? children((then) => void close(then)) : children}
         </div>
         {drawer && <div className="pulls" inert={saving}>{drawer.content}</div>}
         <footer>
@@ -485,7 +541,7 @@ export function Dialog({
               <Icon name={aside.icon} />
             </button>
           )}
-          <span className="grow sub">{extra}</span>
+          <span className="grow sub" inert={saving}>{extra}</span>
           <button
             type="button"
             className="trek-btn trek-btn--secondary"
@@ -494,6 +550,11 @@ export function Dialog({
           >
             {action ? t('取消', 'Cancel') : t('关闭', 'Close')}
           </button>
+          {also && (
+            <button type="button" className="trek-btn trek-btn--secondary" disabled={busy || saving} onClick={also.run}>
+              {also.label}
+            </button>
+          )}
           {action && (
             <button type="submit" className="trek-btn trek-btn--primary" disabled={busy || saving}>
               {action}
@@ -530,7 +591,7 @@ export function Fold({
   children,
 }: {
   label: string;
-  holds: string | ReactNode[];
+  holds: string[];
   open?: boolean;
   children: ReactNode;
 }) {
@@ -614,6 +675,8 @@ export function Hanging({
       const [box, own] = [from.current!.getBoundingClientRect(), ref.current!];
       const { innerWidth: w, innerHeight: h } = window;
       const up = box.bottom + own.offsetHeight + 12 > h && box.top > h - box.bottom;
+      // For a list that gets longer while somebody types into what it hangs from, and is not to cover that.
+      own.style.setProperty('--room', `${(up ? box.top : h - box.bottom) - 4 - EDGE}px`);
       // It hangs from whichever end of the control has more room, and never goes past the edge.
       const ends = box.left + box.right > w;
       const side = Math.max(EDGE, Math.min(ends ? w - box.right : box.left, w - own.offsetWidth - EDGE));
@@ -659,7 +722,17 @@ export function Hanging({
   );
 }
 
-type MenuItem = { label: string; run: () => void; tone?: 'file' | 'danger'; icon?: ReactNode; on?: boolean };
+type MenuItem = {
+  label: string;
+  // Said more quietly below it.
+  under?: string;
+  run: () => void;
+  tone?: 'file' | 'danger';
+  icon?: IconName | ReactElement;
+  on?: boolean;
+  // The first of a choice of its own, below a line.
+  apart?: boolean;
+};
 
 export function Menu({
   label,
@@ -676,7 +749,7 @@ export function Menu({
   hint?: ReturnType<typeof tip>;
   // In place of an icon and a text.
   face?: ReactNode;
-  // Where one of them is `on`, they are choices, and it is the one that stands.
+  // Where some are `on`, they are choices, and those are the ones that stand.
   items: MenuItem[];
 }) {
   const [open, setOpen] = useState(false);
@@ -730,14 +803,18 @@ export function Menu({
               aria-checked={choices ? !!item.on : undefined}
               key={item.label}
               className={item.tone}
+              data-apart={item.apart || undefined}
               onClick={() => {
                 // A dialog opened from here returns the focus to the button, not to a menu that is gone.
                 close(true);
                 item.run();
               }}
             >
-              {item.icon}
-              <span>{item.label}</span>
+              {typeof item.icon === 'string' ? <Icon name={item.icon} /> : item.icon}
+              <span>
+                {item.label}
+                {item.under && <small>{item.under}</small>}
+              </span>
               {item.on && <Icon name="check" />}
             </button>
           ))}
@@ -751,6 +828,8 @@ export function Menu({
 const KINDS = {
   text: {},
   link: { type: 'url' },
+  phone: { type: 'tel' },
+  email: { type: 'email' },
   date: { type: 'date' },
   time: { type: 'time' },
   // A price, a coordinate or a name of one or two words.
@@ -837,22 +916,35 @@ export function Field({ label, icon, required, hint, error, part, children }: La
   );
 }
 
-// A checkbox with its words behind it.
+// A checkbox with its words behind it. `mixed` stands for several of which only some are ticked.
 export const Tick = ({
   label,
   icon,
   part,
   checked,
+  mixed = false,
+  disabled,
   onChange,
 }: {
-  label: string;
+  label: ReactNode;
   icon?: ReactNode;
   part?: string;
   checked: boolean;
+  mixed?: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) => (
   <label className="tick" data-part={part}>
-    <input type="checkbox" className="check" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+    <input
+      type="checkbox"
+      className="check"
+      ref={(box) => {
+        if (box) box.indeterminate = mixed;
+      }}
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)}
+    />
     <span>
       {icon}
       {label}
@@ -861,7 +953,7 @@ export const Tick = ({
 );
 
 // Several inputs that make up one answer, under one name. What is wrong with one of several stands in a span with that one.
-export function Fields({ label, icon, hint, error, part, children }: Labelled) {
+export function Fields({ label, icon, error, part, children }: Omit<Labelled, 'hint'>) {
   return (
     <div className="field" role="group" aria-label={label} data-part={part}>
       <span aria-hidden="true">
@@ -869,7 +961,7 @@ export function Fields({ label, icon, hint, error, part, children }: Labelled) {
         {label}
       </span>
       <div className="row">{children}</div>
-      <Foot hint={hint} error={error} />
+      <Foot error={error} />
     </div>
   );
 }
@@ -926,6 +1018,8 @@ export type Option<T extends string = string> = {
   // Said more quietly beside it, and what else it is found by.
   also?: string;
   finds?: string;
+  // On a line of its own below it.
+  under?: string;
   // The last one of those that come first.
   last?: boolean;
   icon?: ReactNode;
@@ -937,8 +1031,11 @@ export type Option<T extends string = string> = {
 export function matching<T extends { text: string; also?: string; finds?: string }>(options: T[], wanted: string): T[] {
   const words = plain(wanted).split(/\s+/);
   const begins = ({ text }: T) => Number(plain(text).startsWith(words[0]));
+  // `1月` is not part of `11月`.
+  const known = (finds: string, word: string) =>
+    plain(finds).split(word).slice(0, -1).some((before) => !/\d$/.test(before) || !/^\d/.test(word));
   return options
-    .filter(({ text, also = '', finds = '' }) => words.every((word) => plain(`${text} ${also} ${finds}`).includes(word)))
+    .filter(({ text, also = '', finds = '' }) => words.every((word) => plain(`${text} ${also}`).includes(word) || known(finds, word)))
     .sort((a, b) => begins(b) - begins(a));
 }
 
@@ -956,18 +1053,21 @@ export function useListing<T extends string>({
   value,
   label,
   open = true,
+  first = null,
   onPick,
 }: {
   options: Option<T>[];
   value?: T;
+  // Marked before anything else is.
+  first?: number | null;
   label?: string;
   open?: boolean;
   onPick: (id: T) => void;
 }) {
   const id = useId();
   // The marked one: the one that is chosen, until another is marked while it is open.
-  const [marked, setAt] = useState<number | null>(null);
-  if (!open && marked !== null) setAt(null);
+  const [marked, setAt] = useState(first);
+  if (!open && marked !== first) setAt(first);
   const at = marked ?? options.findIndex((option) => option.id === value);
   const list = useRef<HTMLDivElement>(null);
   const moved = useRef(true);
@@ -1016,7 +1116,10 @@ export function useListing<T extends string>({
                 onClick={() => onPick(option.id)}
               >
                 {option.icon}
-                <span>{option.text}</span>
+                <span>
+                  {option.text}
+                  {option.under && <small>{option.under}</small>}
+                </span>
                 {option.also && <span className="sub">{option.also}</span>}
                 {option.id === value && <Icon name="check" />}
               </div>
@@ -1043,6 +1146,8 @@ export function Listed<T extends string>({
   options,
   among = options,
   own,
+  find,
+  hint = own ? t('搜索，或输入其他名称', 'Search, or type another name') : t('搜索', 'Search'),
   max,
   ...rest
 }: {
@@ -1052,16 +1157,20 @@ export function Listed<T extends string>({
   among?: Option<T>[];
   // What else is typed can be taken as it is.
   own?: (typed: string) => Option<T>;
+  // For a list that is there to be searched: how it is, in place of by its words. Typing starts at once, and Enter takes the first one.
+  find?: (typed: string) => Option<T>[];
+  // What stands in the field.
+  hint?: string;
   max?: number;
-  value: T;
+  value?: T;
   label?: string;
   onPick: (id: T) => void;
 }) {
   const [wanted, setWanted] = useState('');
   const typed = wanted.trim();
-  const found = typed ? matching(among, typed).map((option) => ({ ...option, last: false })) : options;
+  const found = !typed ? options : find ? find(typed) : matching(among, typed).map((option) => ({ ...option, last: false }));
   if (typed && own && !found.some(({ text }) => plain(text) === plain(typed))) found.push(own(typed));
-  const { at, list, keys, drives, setAt, go } = useListing({ options: found, ...rest });
+  const { at, list, keys, drives, setAt, go } = useListing({ options: found, first: find ? 0 : null, ...rest });
   // Without a field to type in, Space takes the marked one too, and a letter leads to the next one that begins with it.
   const letter = (event: ReactKeyboardEvent) => {
     keys(event);
@@ -1086,14 +1195,15 @@ export function Listed<T extends string>({
           role="combobox"
           aria-expanded
           aria-label={t('搜索', 'Search')}
-          placeholder={own ? t('搜索，或输入其他名称', 'Search, or type another name') : t('搜索', 'Search')}
+          placeholder={hint}
+          data-first={find && ''}
           autoComplete="off"
           enterKeyHint={own ? 'done' : 'search'}
           maxLength={max}
           value={wanted}
           onChange={(event) => {
             setWanted(event.target.value);
-            setAt(event.target.value.trim() ? 0 : -1);
+            setAt(find || event.target.value.trim() ? 0 : -1);
           }}
           onKeyDown={keys}
           {...drives}
@@ -1114,22 +1224,30 @@ export function Listed<T extends string>({
 }
 
 // A phone shows a longer list from its lower edge, with the search at the top, where the keyboard does not reach.
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+type SheetProps = { title: string; className?: string; onClose: () => void; children: ReactNode };
+export function Sheet({ title, className = '', onClose, children }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const leaving = useContext(Leaving);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    dialog.focus({ preventScroll: true });
+    (dialog.querySelector<HTMLElement>('[data-first]') ?? dialog).focus({ preventScroll: true });
     return () => dialog.close();
   }, []);
   return (
     <dialog
       ref={ref}
       tabIndex={-1}
-      className={`sheet${leaving ? ' leaving' : ''}`}
+      className={`sheet ${className}${leaving ? ' leaving' : ''}`}
       inert={leaving}
       aria-label={title}
+      onKeyDown={(event) => {
+        // The browser would only empty a search field first.
+        if (event.key !== 'Escape' || composing(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1146,6 +1264,47 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       {children}
     </dialog>
   );
+}
+
+// What opens from a button: beside it, or on a phone from the lower edge.
+export function Opened({
+  open,
+  from,
+  title,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  from: RefObject<HTMLElement | null>;
+  title: string;
+  onClose: (back?: boolean) => void;
+  children: ReactNode;
+}) {
+  if (!useContext(Phone))
+    return (
+      open && (
+        <Hanging role="dialog" aria-label={title} className="holds" from={from} focus="input:not(:disabled), button" onClose={onClose}>
+          {children}
+        </Hanging>
+      )
+    );
+  const sheet = open && (
+    <Sheet title={title} className="sifts" onClose={onClose}>
+      {children}
+    </Sheet>
+  );
+  return createPortal(<Presence>{sheet}</Presence>, from.current?.closest('dialog') ?? document.body);
+}
+
+// A button and what opens from it, which gives the focus back when it closes.
+export function useOpened<T extends HTMLElement>() {
+  const [open, setOpen] = useState(false);
+  const from = useRef<T>(null);
+  const onClose = (back = true) => {
+    setOpen(false);
+    if (back) from.current?.focus();
+  };
+  return { open, from, onClose, toggle: () => setOpen(!open) };
 }
 
 type SelectProps<T extends string> = {
@@ -1388,6 +1547,7 @@ export function Adding({
 // A date or a time on a computer: typed as people write it, or taken from what opens below it.
 function Typed({
   kind,
+  label,
   value,
   show,
   read,
@@ -1400,6 +1560,8 @@ function Typed({
   onChange,
 }: {
   kind: 'date' | 'time';
+  // Where no words around it name it.
+  label?: string;
   value: string;
   show: (value: string) => string;
   read: (text: string) => string | null;
@@ -1434,6 +1596,7 @@ function Typed({
         className="trek-input"
         autoComplete="off"
         role="combobox"
+        aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-invalid={!!wrong || (unread && left)}
@@ -1469,7 +1632,7 @@ function Typed({
   );
 }
 
-const today = () => {
+export const today = () => {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 };
@@ -1478,7 +1641,7 @@ const monthsAfter = (value: string, by: number) => {
   return new Date(Date.UTC(year, month - 1 + by, 1)).toISOString().slice(0, 10);
 };
 
-function Calendar({
+export function Calendar({
   value,
   span,
   near,
@@ -1599,7 +1762,11 @@ function Calendar({
                     aria-label={fullDate(day)}
                     aria-pressed={day === from || day === to}
                     aria-current={day === today() ? 'date' : undefined}
-                    data-within={!!from && !!to && day >= from && day <= to ? (day === from ? 'from' : day === to ? 'to' : '') : undefined}
+                    data-within={
+                      !!from && !!to && from !== to && day >= from && day <= to
+                        ? day === from ? 'from' : day === to ? 'to' : ''
+                        : undefined
+                    }
                     onClick={() => onPick(day)}
                   >
                     {index + 1}
@@ -1745,7 +1912,7 @@ export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { w
   const phone = useContext(Phone);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
-  if (phone) return <Input kind="time" value={value} wrong={wrong} onChange={onChange} />;
+  if (phone) return <Input kind="time" aria-label={label} value={value} wrong={wrong} onChange={onChange} />;
   const dial = (part: number, by: number, name: string) => {
     const turn = (way: 1 | -1, label: string, icon: IconName) => (
       <button type="button" className="round" aria-label={label} onClick={() => onChange(clockAfter(value, way * by))}>
@@ -1764,6 +1931,7 @@ export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { w
     <span ref={box}>
       <Typed
         kind="time"
+        label={label}
         icon="clock"
         value={value}
         show={(time) => time}

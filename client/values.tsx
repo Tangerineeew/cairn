@@ -31,6 +31,8 @@ function reasonText(reason: Reason, price: Money) {
   }[reason];
 }
 
+const lowest = () => t('最低价', 'lowest');
+const unshared = () => t('人数未填，无法换算', 'no guests to convert by');
 const notRanked = () => t('不参与最低价：', 'Not ranked: ');
 
 const each = () => t('每人', 'per person');
@@ -122,6 +124,22 @@ function PriceDetails({
   );
 }
 
+// Whether a price is the lowest, or else why it does not compete or is not shown as asked for: one line on the picture, so that names and
+// prices stay in line from card to card.
+type Noted = { criterion: Criterion; price: Money; verdict: Verdict; view: Basis | null; guests: number | null };
+export function PriceNote({ criterion, price, verdict, view, guests }: Noted) {
+  const [reason] = verdict.reasons;
+  if (verdict.best) return <span className="chip good note">{lowest()}</span>;
+  const other = view && priced(criterion, price, view, guests).basis !== view;
+  if (!reason && !other) return null;
+  return (
+    <span className="chip note">
+      {!other && <span className="hide">{notRanked()}</span>}
+      {other ? unshared() : reasonText(reason, price)}
+    </span>
+  );
+}
+
 export function ShownValue({
   criterion,
   value,
@@ -137,7 +155,8 @@ export function ShownValue({
   value: Value;
   verdict?: Verdict;
   base: string;
-  // A price is an amount and what it holds for, which may stand apart. The amount alone still says why it does not compete.
+  // A price is an amount and what it holds for, which may stand apart. A small amount alone leaves what there is to say about it to a
+  // `PriceNote`.
   part?: 'amount' | 'terms';
   // A stay has a price per night.
   stay?: boolean;
@@ -147,8 +166,9 @@ export function ShownValue({
   // Where candidates stand side by side.
   small?: boolean;
 }) {
-  const [mark, word] = criterion.type === 'money' ? ['mark', t('最低价', 'lowest')] : ['mark chip', t('最佳', 'best')];
+  const [mark, word] = criterion.type === 'money' ? ['mark', lowest()] : ['mark chip', t('最佳', 'best')];
   const best = verdict?.best ? <span className={mark}>{word}</span> : null;
+  const noted = small && part === 'amount';
   switch (criterion.type) {
     case 'money': {
       const price = value as Money;
@@ -158,18 +178,10 @@ export function ShownValue({
           {part !== 'terms' && (
             <div className={`price${verdict?.best ? ' best' : ''}`}>
               {money(price.amount * shown.times, price.currency)}
-              {shown.basis === 'person' && <span className="sub"> {each()}</span>} {best}
+              {shown.basis === 'person' && <span className="sub"> {small ? t('每人', 'each') : each()}</span>} {!noted && best}
             </div>
           )}
-          {part === 'amount' && verdict?.reasons[0] && (
-            <span className="sub">
-              <span className="hide">{notRanked()}</span>
-              {reasonText(verdict.reasons[0], price)}
-            </span>
-          )}
-          {part !== 'terms' && view && view !== shown.basis && (
-            <span className="sub">{t('人数未填，无法换算', 'no guests to convert by')}</span>
-          )}
+          {part !== 'terms' && !noted && view && view !== shown.basis && <span className="sub">{unshared()}</span>}
           {part !== 'amount' && <PriceDetails {...{ price, shown, verdict, base, stay }} />}
         </>
       );
@@ -406,7 +418,6 @@ export function ValueInput({
   currencies,
   sources,
   near,
-  needed,
   problem,
   booking,
 }: {
@@ -419,7 +430,6 @@ export function ValueInput({
   sources: Sources;
   // Where its calendar begins.
   near?: string;
-  needed?: boolean;
   problem?: Problem;
   booking: BookingType;
 }) {
@@ -433,6 +443,12 @@ export function ValueInput({
   const input = (name: string, props: Partial<Parameters<typeof Input>[0]> = {}) => (
     <Input value={draft[name]} wrong={!!told(name)} onChange={put(name)} {...props} />
   );
+  const from = (label: string) => (
+    <span className="source">
+      {t('来自', 'on')}
+      <SourceInput label={label} sources={sources} value={draft.source} onChange={put('source')} />
+    </span>
+  );
   if (type === 'money') {
     const summary = [
       draft.from && draft.to ? dateRange(draft.from, draft.to) : t('日期未填', 'no dates'),
@@ -442,22 +458,20 @@ export function ValueInput({
       ...(draft.rooms ? [roomsText(asNumber(draft.rooms) ?? 0)] : []),
     ];
     const person = criterion.basis === 'person';
-    const site = draft.source ? <Site name={draft.source} /> : person && t('未填写', 'not filled in');
-    const holds = [...(person ? [] : summary), site].filter(Boolean);
-    const label = t('价格来源', 'Price from');
     return (
       <>
-        <Fields {...about} hint={needed ? t('请按网页填写', 'Copy it from the page') : undefined}>
+        <Fields {...about}>
           <span className="sum">
             {input('amount', { kind: 'amount', inputMode: 'decimal', 'aria-label': t('金额', 'Amount'), placeholder: '0' })}
             <Foot error={told('amount')} />
           </span>
           <Select search label={t('币种', 'Currency')} value={draft.currency} options={currencies} onChange={put('currency')} />
-          <span className="sub">{criterion.basis === 'person' ? each() : t('总额', 'in total')}</span>
+          <span className="sub">{person ? each() : t('总额', 'in total')}</span>
           <Tick label={withTax()} checked={draft.tax === 'included'} onChange={(checked) => put('tax')(checked ? 'included' : 'unknown')} />
+          {from(t('价格来源', 'Site the price is from'))}
         </Fields>
-        <Fold label={person ? label : t('价格条件', 'Holds for')} holds={holds} open={!!problem && !told('amount')}>
-          {!person && (
+        {!person && (
+          <Fold label={t('价格条件', 'Holds for')} holds={summary} open={!!problem && !told('amount')}>
             <div className="row">
               <Dates
                 nights={stay}
@@ -487,12 +501,8 @@ export function ValueInput({
                 </Field>
               )}
             </div>
-          )}
-          <div className="field">
-            <span>{label}</span>
-            <SourceInput label={label} sources={sources} value={draft.source} onChange={put('source')} />
-          </div>
-        </Fold>
+          </Fold>
+        )}
       </>
     );
   }
@@ -510,10 +520,7 @@ export function ValueInput({
           {t('条评价', asNumber(draft.count) === 1 ? 'review' : 'reviews')}
           <Foot error={told('count')} />
         </span>
-        <span className="source">
-          {t('来自', 'on')}
-          <SourceInput label={t('评分来源', 'Site the rating is from')} sources={sources} value={draft.source} onChange={put('source')} />
-        </span>
+        {from(t('评分来源', 'Site the rating is from'))}
       </Fields>
     );
   if (type === 'bool')

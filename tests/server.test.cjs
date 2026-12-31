@@ -2,14 +2,45 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { setup, withCandidate, plugin, OWNER, FRIEND, STRANGER, TRIP, OTHER_TRIP, STAY, PRICE } = require('./host.cjs');
+const { setup, network, withCandidate, plugin, STAY, PRICE } = require('./host.cjs');
+const { OWNER, FRIEND, THIRD, STRANGER, GUEST, TRIP, OTHER_TRIP } = require('./host.cjs');
 const { PICTURE } = require('../shared/values.cjs');
+const { checkWeek, clashOf, joined, parted, placeHours, runsOf } = require('../shared/hours.cjs');
 
-const PLAN = { start_day_id: 102, end_day_id: 104, notes: 'Total: 54,400' };
+// A day as `11:30-14:00 17:00-22:00`: two spans are lunch and dinner, and `/` is one that is not served. `x` is closed, and nothing is
+// unknown.
+function day(text) {
+  if (text === 'x') return { closed: true };
+  const [one, two] = text.split(' ').map((span) => {
+    const [open, close] = span.split('-');
+    return span === '/' ? undefined : { ...(open && { open }), ...(close && { close }) };
+  });
+  return { closed: false, ...(text.includes(' ') ? { ...(one && { lunch: one }), ...(two && { dinner: two }) } : one) };
+}
+// The first days as given, and the rest of the week as the last one.
+const week = (...days) => Array.from({ length: 7 }, (_, at) => day(days[at] ?? days.at(-1)));
 
-test('every route asks for membership and edit rights', async (t) => {
-  const world = await setup(t);
-  const { id, candidateId, read } = await withCandidate(world);
+// The columns that candidates got after 0.1.0.
+const ADDED = [
+  ['candidates', 'opening_hours', '005_hours'],
+  ...['phone', 'email'].map((column) => ['candidates', column, `005_${column}`]),
+  ...['filed_at', 'filed_by'].map((column) => ['comparisons', column, `005_${column}`]),
+  ['comparisons', 'travelers', '006_travelers'],
+];
+const dropAdded = ({ db, migrated }) =>
+  ADDED.forEach(([table, column, name]) => {
+    db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+    assert.ok(migrated.delete(name), name);
+  });
+const PLAN = { choose: true, book: true, notes: 'Total: 54,400' };
+
+// Every route with a request that works, given a comparison with a candidate, one that is `filed` away, a picture of it, and the first part
+// of another that FRIEND is sending. Whatever is added has to be listed here; `names` tells what of it says which comparison it is about.
+const OTHER = 'no-such-id';
+async function everyRoute(world, comparison = STAY) {
+  const { id, candidateId, read } = await withCandidate(world, comparison);
+  const { id: filedId } = await world.post(OWNER, 'save-candidate', { comparison_id: id, name: 'Filed' });
+  await world.post(OWNER, 'archive', { ids: [filedId] });
   const criterion = (await read()).criteria[0].id;
   const shown = await world.picture(OWNER, candidateId);
   // An upload belongs to whoever began it, also if that is a member who may only read by now.
@@ -22,29 +53,44 @@ test('every route asks for membership and edit rights', async (t) => {
     '/add-part': { id: half.id, part: 1, data: 'A'.repeat(PICTURE.part) },
     '/save-pictures': { candidate_id: candidateId, removed: [shown.id] },
     '/rates': {},
-    '/choices': {},
+    '/choices': { candidate_id: candidateId },
     '/read': { url: 'https://example.com/' },
     '/search': { comparison_id: id, query: 'Tower' },
     '/save-comparison': { id, ...STAY, title: 'Changed', criteria: [{ label: 'New', type: 'text' }], removed: [criterion] },
+    '/archive-comparison': { id },
+    '/restore-comparison': { id },
     '/delete-comparison': { id },
     '/save-candidate': { id: candidateId, name: 'Changed' },
     '/archive': { ids: [candidateId] },
-    '/restore': { ids: [candidateId] },
-    '/archive-reason': { id: candidateId, reason: 'Too far' },
-    '/delete-candidate': { id: candidateId },
+    '/restore': { ids: [filedId] },
+    '/archive-reason': { id: filedId, reason: 'Too far' },
+    '/delete-candidate': { id: filedId },
     '/opinion': { candidate_id: candidateId, score: 5 },
+    '/sort': { comparison_id: id, by: 'custom', ids: [candidateId] },
     '/select': { candidate_id: candidateId, ...PLAN },
   };
-  const open = new Set(['/state', '/thumbs', '/picture', '/add-part', '/rates', '/opinion']);
   assert.deepEqual(plugin.routes.map(({ path }) => path).sort(), Object.keys(requests).sort());
+  const names = ['id', 'ids', 'candidate_id', 'comparison_id'];
+  const nameless = plugin.routes.map(({ path }) => path).filter((path) => !names.some((name) => name in requests[path]));
+  assert.deepEqual(nameless, ['/rates', '/read'], 'these are about no comparison');
+  const ask = ({ method, path }, userId, change = {}) =>
+    world.route(userId, method, path, { [method === 'GET' ? 'query' : 'body']: { trip: TRIP, ...requests[path], ...change } });
+  // The same request for something that never was.
+  const lists = (path, name) => name === 'ids' && path !== '/thumbs';
+  const unknown = (path) =>
+    Object.fromEntries(names.filter((name) => name in requests[path]).map((name) => [name, lists(path, name) ? [OTHER] : OTHER]));
+  const stored = () => TABLES.map((table) => world.db.prepare(`SELECT * FROM ${table}`).all());
+  return { id, candidateId, criterion, ask, unknown, stored };
+}
+const TABLES = ['comparisons', 'criteria', 'candidates', 'cells', 'opinions', 'images', 'image_parts', 'trip_writes', 'sorts', 'placings'];
+
+test('every route asks for membership and edit rights', async (t) => {
+  const world = await setup(t);
+  const { ask, stored } = await everyRoute(world);
+  const open = new Set(['/state', '/thumbs', '/picture', '/add-part', '/rates', '/opinion', '/sort']);
   assert.ok(plugin.routes.every(({ auth }) => auth === true));
-  const ask = ({ method, path }, userId) =>
-    world.route(userId, method, path, { [method === 'GET' ? 'query' : 'body']: { trip: TRIP, ...requests[path] } });
-  const stored = () =>
-    ['comparisons', 'criteria', 'candidates', 'images', 'trip_writes'].map((table) =>
-      world.db.prepare(`SELECT * FROM ${table}`).all(),
-    );
-  const before = stored();
+  const kept = () => stored().filter((_, index) => !['opinions', 'image_parts', 'sorts', 'placings'].includes(TABLES[index]));
+  const before = kept();
   world.broadcasts = 0;
 
   for (const route of plugin.routes)
@@ -63,47 +109,162 @@ test('every route asks for membership and edit rights', async (t) => {
   world.trips[TRIP].members = [OWNER];
   for (const route of plugin.routes)
     assert.equal((await ask(route, FRIEND)).error, 'no_access', `former member ${route.path}`);
-  assert.deepEqual(stored(), before);
+  assert.deepEqual(kept(), before);
   assert.equal(world.broadcasts, 2, 'only the two scores told the others');
   assert.equal(world.trips[TRIP].places.length, 0);
 });
 
+test('a hidden comparison looks as if it never was', async (t) => {
+  // Reading a page and a place search go out to the network, which has nothing here.
+  network(t, {});
+  for (const { path, method } of plugin.routes) {
+    const route = { path, method };
+    // Another member scores, so there is something to see. The trip's owner and somebody with every right to edit are told alike.
+    // So is an admin of TREK.
+    for (const [who, admins] of [[FRIEND, []], [OWNER, []], [FRIEND, [FRIEND]]]) {
+      const world = await setup(t);
+      world.trips[TRIP].members.push(THIRD);
+      world.admins = new Set(admins);
+      const empty = await world.get(who, 'state');
+      const { ask, unknown, stored, id, candidateId } = await everyRoute(world);
+      await world.post(THIRD, 'opinion', { candidate_id: candidateId, score: 9 });
+      const hide = (travelers) => world.db.prepare('UPDATE comparisons SET travelers = ?').run(travelers && JSON.stringify(travelers));
+      // Restoring puts everything as it was, so that each request finds what it is about.
+      const once = stored();
+      hide([THIRD]);
+      const hidden = stored();
+      world.broadcasts = 0;
+      const answer = await ask(route, who);
+      const never = await ask(route, who, unknown(path));
+      assert.deepEqual(answer, never, `${path} for ${who}`);
+      assert.deepEqual([stored(), world.broadcasts], [hidden, 0], `${path} changed something for ${who}`);
+      if (path === '/state') assert.deepEqual(answer, empty, 'as if there were none');
+      assert.deepEqual(world.errors, [], path);
+      assert.doesNotMatch(world.logs.join(), new RegExp(`${STAY.title}|山见旅馆|Filed|${id}`), path);
+      hide(null);
+      assert.deepEqual(stored(), once);
+      const allowed = await ask(route, who);
+      // Only the one who began an upload can go on with it.
+      if (path !== '/add-part' || who === FRIEND)
+        assert.equal(allowed.error, path === '/search' ? 'search_failed' : undefined, `${path} for ${who}`);
+      if (!['/rates', '/read', '/search'].includes(path) && !allowed.error)
+        assert.notDeepEqual(allowed, never, `${path} tells them apart when it may`);
+    }
+  }
+});
+
+// `travelers` as it is stored, for whichever comparison there is.
+const stored = (world) => JSON.parse(world.db.prepare('SELECT travelers FROM comparisons').get().travelers);
+const OLD_GUEST = 6;
+// As a form sends it that leaves the criteria alone.
+const FORM = { ...STAY, criteria: [] };
+test('a comparison is only for whoever was chosen, and never for nobody', async (t) => {
+  const world = await setup(t);
+  // Like a guest, but not one TREK made that way: somebody who took such a name, and a guest from before it gave them.
+  world.trips[TRIP].members.push(THIRD, GUEST, OLD_GUEST);
+  for (const username of ['guest-小满', '小满']) {
+    world.users[OLD_GUEST] = { id: OLD_GUEST, username };
+    const guests = (await world.get(OWNER, 'state')).members.filter(({ guest }) => guest).map(({ id }) => id);
+    assert.deepEqual(guests, [GUEST], username);
+  }
+  // Whoever makes one is in it, whatever was sent.
+  for (const [travelers, expected] of [
+    [undefined, null],
+    [null, null],
+    [[THIRD], [FRIEND, THIRD]],
+    [[], [FRIEND]],
+    [[STRANGER], 'not_member'],
+    ['2', 'invalid'],
+    [['2'], 'invalid'],
+  ]) {
+    world.db.exec('DELETE FROM comparisons');
+    const { error } = await world.post(FRIEND, 'save-comparison', { ...STAY, travelers });
+    assert.deepEqual(error ?? stored(world), expected, `made for ${travelers}`);
+  }
+
+  world.db.exec('DELETE FROM comparisons');
+  const { id } = await world.post(FRIEND, 'save-comparison', STAY);
+  const put = (list) => world.db.prepare('UPDATE comparisons SET travelers = ?').run(list && JSON.stringify(list));
+  const [a, b, c, g] = [OWNER, FRIEND, THIRD, GUEST];
+  // How it stands, how it stood when the form was opened, what the form says, and what becomes of it.
+  for (const [says, now, from, wanted, expected] of [
+    ['a few of all', null, null, [a, b], [a, b]],
+    ['one more', [a, b], [a, b], [a, b, c], [a, b, c]],
+    ['one less', [a, b], [a, b], [b], [b]],
+    ['everyone again', [b], [b], null, null],
+    ['somebody else added one meanwhile', [a, b, c], [a, b], [a, b, g], [a, b, c, g]],
+    ['somebody else took one out meanwhile', [b], [a, b], [a, b, c], [b, c]],
+    ['both narrowed it down', [b, c], null, [a, b], [b]],
+    ['somebody else opened it to everyone, one more', null, [a, b], [a, b, c], null],
+    ['somebody else opened it to everyone, one less', null, [a, b], [b], [b, c, g, OLD_GUEST]],
+    ['somebody who has left the trip stays on the list', [b, STRANGER], [b, STRANGER], [b, STRANGER, c], [b, STRANGER, c]],
+    ['somebody of another trip', [b], [b], [b, STRANGER], 'not_member'],
+    ['nobody', [b], [b], [], 'no_travelers'],
+    ['only a guest', [b, g], [b, g], [g], 'no_travelers'],
+    ['each took out the other', [b], [a, b], [a], 'no_travelers'],
+    ['no list', [b], [b], 'all', 'invalid'],
+  ]) {
+    put(now);
+    const { error } = await world.post(FRIEND, 'save-comparison', { ...FORM, id, title: says, travelers: wanted, travelers_from: from });
+    const sorted = (list) => (Array.isArray(list) ? [...list].sort() : list);
+    assert.deepEqual(sorted(error ?? stored(world)), sorted(expected), says);
+    if (error) assert.deepEqual(stored(world), now, `${says}: refused as a whole`);
+  }
+  // Without it, as an older form sends it, nothing about it changes. The number of guests follows what came of both changes.
+  put([a, b]);
+  await world.post(FRIEND, 'save-comparison', { ...FORM, id, guests: 7 });
+  assert.deepEqual(stored(world), [a, b]);
+  const guestsAfter = async (count) => {
+    put([a, b, c]);
+    const change = { guests: count, travelers: [a, b, g], travelers_from: [a, b] };
+    const { error } = await world.post(FRIEND, 'save-comparison', { ...FORM, id, ...change });
+    assert.equal(error, undefined);
+    return world.db.prepare('SELECT guests FROM comparisons').get().guests;
+  };
+  assert.deepEqual([await guestsAfter(3), await guestsAfter(5)], [4, 5]);
+});
+
+test('the owner gets back what nobody else can open', async (t) => {
+  const world = await setup(t);
+  const { members } = world.trips[TRIP];
+  members.push(THIRD, GUEST);
+  const { id, candidateId } = await withCandidate(world);
+  world.db.prepare('UPDATE comparisons SET travelers = ?').run(JSON.stringify([THIRD, GUEST]));
+  const seen = async () => {
+    const found = [];
+    for (const who of [OWNER, FRIEND, THIRD]) if ((await world.get(who, 'state')).comparison) found.push(who);
+    return found;
+  };
+  const score = async (who) => (await world.post(who, 'opinion', { candidate_id: candidateId, score: 5 })).error;
+  assert.deepEqual([await seen(), await score(OWNER), await score(THIRD)], [[THIRD], 'gone', undefined]);
+  members.splice(members.indexOf(THIRD), 1);
+  // The guest that is left can open nothing.
+  assert.deepEqual([await seen(), await score(OWNER), await score(FRIEND)], [[OWNER], 'not_traveler', 'gone']);
+  members.push(THIRD);
+  assert.deepEqual(await seen(), [THIRD], 'back again');
+  // An account that is deleted goes from the list, which does not make it one for everyone.
+  await world.host(OWNER).run(plugin).deleteUserData(THIRD);
+  assert.deepEqual([stored(world), await seen()], [[GUEST], [OWNER]]);
+  assert.equal(world.db.prepare('SELECT COUNT(*) AS n FROM opinions').get().n, 0);
+  await world.post(OWNER, 'save-comparison', { ...FORM, id, travelers: [FRIEND], travelers_from: [GUEST] });
+  assert.deepEqual(await seen(), [FRIEND]);
+});
+
 test("another trip's comparisons stay out of reach", async (t) => {
   const world = await setup(t);
-  const { id, candidateId } = await withCandidate(world);
-  const { id: pictureId } = await world.picture(FRIEND, candidateId);
-  const { id: half } = await world.picture(FRIEND, candidateId, { chars: 2 * PICTURE.part, upTo: 1 });
-  assert.deepEqual(
-    await world.route(FRIEND, 'GET', '/thumbs', { query: { trip: OTHER_TRIP, ids: pictureId } }),
-    {},
-    'no small copy either',
-  );
-  // This person belongs to both trips, so only the plugin's own check stands in the way: every route that names something is asked, and
-  // those that name nothing of a trip are listed here.
-  const inputs = {
-    '/picture': [{ id: pictureId }],
-    '/add-picture': [{ candidate_id: candidateId }],
-    '/add-part': [{ id: half, part: 1, data: 'AAAA' }],
-    '/save-pictures': [{ candidate_id: candidateId, removed: [pictureId] }],
-    '/opinion': [{ candidate_id: candidateId, score: 5 }, { candidate_id: candidateId, comment: 'x' }],
-    '/save-comparison': [{ ...STAY, id }],
-    '/save-candidate': [{ id: candidateId, name: 'x' }, { comparison_id: id, name: 'x' }],
-    '/delete-candidate': [{ id: candidateId }],
-    '/search': [{ comparison_id: id, query: 'x' }],
-    '/archive': [{ ids: [candidateId] }],
-    '/restore': [{ ids: [candidateId] }],
-    '/archive-reason': [{ id: candidateId, reason: 'x' }],
-    '/delete-comparison': [{ id }],
-    '/select': [{ candidate_id: candidateId, start_day_id: 202, end_day_id: 203 }],
-  };
-  const others = ['/state', '/thumbs', '/rates', '/choices', '/read'];
-  for (const { method, path } of plugin.routes.filter((route) => !others.includes(route.path)))
-    for (const input of inputs[path] ?? [{}]) {
-      const reply = await world.route(FRIEND, method, path, {
-        [method === 'GET' ? 'query' : 'body']: { trip: OTHER_TRIP, ...input },
-      });
-      assert.equal(reply.error, 'gone', path);
-    }
+  const { id, candidateId, ask, unknown, stored } = await everyRoute(world);
+  const before = stored();
+  // This person belongs to both trips, so only the plugin's own check stands in the way.
+  for (const route of plugin.routes.filter(({ path }) => !['/rates', '/read'].includes(path))) {
+    const there = (change) => ask(route, FRIEND, { trip: OTHER_TRIP, ...change });
+    assert.deepEqual(await there(), await there(unknown(route.path)), route.path);
+  }
+  for (const [action, change] of [
+    ['opinion', { candidate_id: candidateId, comment: 'x' }],
+    ['save-candidate', { comparison_id: id, name: 'x' }],
+  ])
+    assert.equal((await world.post(FRIEND, action, { trip: OTHER_TRIP, ...change })).error, 'gone', action);
+  assert.deepEqual(stored(), before);
 });
 
 test("the state carries each person's own rights", async (t) => {
@@ -115,8 +276,8 @@ test("the state carries each person's own rights", async (t) => {
       FRIEND,
       true,
       [
-        { id: OWNER, name: '安' },
-        { id: FRIEND, name: '宁' },
+        { id: OWNER, name: '安', place: 0, guest: false },
+        { id: FRIEND, name: '宁', place: 1, guest: false },
       ],
     ],
   );
@@ -233,8 +394,17 @@ test('values are checked against their criterion', async (t) => {
     { website: 'javascript:alert(1)' },
     { website: 'file:///etc/passwd' },
     { check_in: '25:00' },
+    { phone: '1'.repeat(51) },
+    ...['inn', '@example.com', 'inn@example', 'inn@.com', 'inn@example.', 'a@b@example.com', 'in n@example.com', `${'x'.repeat(243)}@example.com`].map((email) => ({ email })),
     { reservation_time: '2027-02-30' },
     { reservation_time: '7 pm' },
+    { opening_hours: week('9:00-17:00') },
+    { opening_hours: week('09:00-24:00') },
+    { opening_hours: week('17:00-22:00 11:30-14:00') },
+    { opening_hours: week('x').slice(1) },
+    { opening_hours: week('x').map(() => 'closed') },
+    { opening_hours: week('11:00-14:00 /').map((one) => ({ ...one, open: '09:00' })) },
+    { opening_hours: JSON.stringify(week('x')) },
     { lat: 91, lng: 0 },
     { lat: 36 },
     { name: '' },
@@ -244,6 +414,28 @@ test('values are checked against their criterion', async (t) => {
       'invalid',
       JSON.stringify(bad),
     );
+  }
+  // As TREK takes them.
+  for (const good of [
+    { phone: ' +81 (0)11-000-0000 ext. 2 ', email: ' inn@mail.example.com ' },
+    { phone: '1'.repeat(50), email: `${'x'.repeat(242)}@example.com` },
+    { phone: null, email: '' },
+  ]) {
+    assert.equal((await world.post(OWNER, 'save-candidate', { id: candidateId, ...good })).error, undefined);
+    const { phone, email } = (await read()).candidates[0];
+    assert.deepEqual([phone, email], [good.phone?.trim() ?? null, good.email.trim() || null]);
+  }
+  // Seven days are kept as they are, without what is empty in them, and a week that says nothing is none.
+  for (const [sent, kept] of [
+    [week('x', '09:00-', '11:30-14:00 17:00-01:00', '/ 17:00-22:00')],
+    [week('09:00-17:00').map((one) => ({ ...one, note: 'x', lunch: null, dinner: {} })), week('09:00-17:00')],
+    [week('x').map((one) => ({ ...one, open: '09:00' })), week('x')],
+    [week(''), null],
+    [week('x')],
+    [null],
+  ]) {
+    assert.equal((await world.post(OWNER, 'save-candidate', { id: candidateId, opening_hours: sent })).error, undefined);
+    assert.deepEqual((await read()).candidates[0].opening_hours, kept === undefined ? sent : kept);
   }
   // What is left open comes from the comparison, so the end is held against that as well.
   const { candidateId: visit } = await withCandidate(world, { ...STAY, type: 'event', date_to: null });
@@ -271,14 +463,14 @@ test('an edit touches only its own fields', async (t) => {
   const [money, meals] = (await read()).criteria.map(({ id }) => id);
   const save = (userId, values, more = {}) =>
     world.post(userId, 'save-candidate', { id: candidateId, ...more, values });
-  await save(OWNER, { [money]: PRICE }, { notes: 'uphill' });
+  await save(OWNER, { [money]: PRICE }, { notes: 'uphill', opening_hours: week('x', '09:00-17:00') });
   const first = (await read()).candidates[0];
   await new Promise((resolve) => setTimeout(resolve, 5));
   await save(FRIEND, { [money]: PRICE, [meals]: 'Breakfast' });
   const second = (await read()).candidates[0];
   assert.deepEqual(
-    [second.values[money], second.values[meals], second.notes, second.name],
-    [first.values[money], 'Breakfast', 'uphill', '山见旅馆'],
+    [second.values[money], second.values[meals], second.notes, second.name, second.opening_hours],
+    [first.values[money], 'Breakfast', 'uphill', '山见旅馆', week('x', '09:00-17:00')],
   );
   await save(OWNER, { [money]: { ...PRICE, amount: 50000 } });
   assert.notEqual((await read()).candidates[0].values[money].at, first.values[money].at);
@@ -436,8 +628,27 @@ test('what is written is not called gone, and what is not is named', async (t) =
       await world.post(FRIEND, 'delete-candidate', { id: candidateId });
     },
   };
-  assert.deepEqual(await world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN }), { already: false, kept: false });
+  const added = await world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN });
+  assert.deepEqual(added, { already: false, kept: false, left: false, booking: 'new' });
   assert.deepEqual([world.trips[TRIP].places.length, world.trips[TRIP].accommodations.length], [1, 1]);
+});
+
+test('only changes before it is in the trip count', async (t) => {
+  for (const [change, refusal] of [["travelers = '[2]'", 'gone'], ["filed_at = '2027-01-01'", 'filed']])
+    for (const [before, late] of [[/INSERT INTO trip_writes/, false], [/SET place_id = /, true]])
+      for (const type of ['hotel', 'restaurant']) {
+        const step = `${change} ${before} ${type}`;
+        const world = await setup(t);
+        const { candidateId } = await withCandidate(world, { ...STAY, type });
+        const trip = world.trips[TRIP];
+        world.meanwhile = { before, act: () => world.db.prepare(`UPDATE comparisons SET ${change}`).run() };
+        const answer = await world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, booking_notes: 'Travelers: A' });
+        const booked = [...trip.accommodations, ...trip.reservations].map(({ notes }) => notes);
+        const written = trip.places.map(({ notes }) => notes);
+        if (late) assert.deepEqual([answer.booking, written, booked], ['new', [PLAN.notes], ['Travelers: A']], step);
+        else assert.deepEqual([answer.error, trip.places, booked], [refusal, [], []], step);
+        assert.equal(world.db.prepare('SELECT locked_until FROM trip_writes').get().locked_until, null, step);
+      }
 });
 
 test('criteria share a line as long as they are neighbours', async (t) => {
@@ -481,10 +692,13 @@ test('criteria share a line as long as they are neighbours', async (t) => {
   assert.deepEqual((await read()).candidates[0].values, { [A]: 'a', [B]: 'b' });
 });
 
-test('what 0.1.0 stored gets its colours, and no lines', async (t) => {
+test('what 0.1.0 stored gets its colours, no lines, and was chosen', async (t) => {
   const world = await setup(t);
-  const { read } = await withCandidate(world);
+  const { candidateId, read } = await withCandidate(world);
+  await world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN });
+  world.db.exec('ALTER TABLE trip_writes DROP COLUMN chosen');
   for (const column of ['unit', 'colors', 'line']) world.db.exec(`ALTER TABLE criteria DROP COLUMN ${column}`);
+  dropAdded(world);
   world.migrated.clear();
   await plugin.onLoad(world.host(OWNER).userlessCtx);
   assert.deepEqual((await read()).criteria.map(({ options, colors, unit, line }) => [options, colors, unit, line]), [
@@ -492,6 +706,7 @@ test('what 0.1.0 stored gets its colours, and no lines', async (t) => {
     [['None', 'Breakfast'], [0, 1], null, 'auto'],
     [[], [], null, 'auto'],
   ]);
+  assert.equal((await read()).candidates[0].chosen, true);
 });
 
 test('stars that were numbers become stars', async (t) => {
@@ -516,6 +731,124 @@ test('stars that were numbers become stars', async (t) => {
     assert.deepEqual([criteria[0].type, criteria[0].better, candidates.map((one) => one.values[criterion])], [type, 'high', kept], `${label} ${values}`);
     assert.equal(criteria[0].unit, type === 'stars' ? null : '颗');
   }
+});
+
+test('opening hours leave the criteria where nobody wrote any', async (t) => {
+  const world = await setup(t);
+  const hours = (label, line) => ({ label, type: 'text', ...(line && { line }) });
+  const pay = (label, options) => ({ label, type: 'tags', options });
+  const [zh, en] = [['现金', '信用卡', '交通卡', '扫码支付'], ['Cash', 'Credit card', 'Transit card', 'QR payment']];
+  const now = [['移动支付/电子钱包', '银行卡', '现金', '交通系预付卡'], ['Mobile payment / e-wallet', 'Bank card', 'Cash', 'Prepaid transit card']];
+  const [a, b, c] = ['a', 'b', 'c'].map((label) => ({ label, type: 'number' }));
+  const on = (line, ...list) => list.map((one) => ({ ...one, line }));
+  // The type, its criteria, the one that is filled in, and what becomes of the others: those that are left, their lines, and the options.
+  const cases = [
+    ['restaurant', [a, hours('营业时间'), b], null, 'a b'],
+    ['restaurant', [b, a, hours('Opening hours')], null, 'b a'],
+    ['parking', [hours('营业时间'), a], null, 'a'],
+    ['restaurant', [a, hours('营业时间')], '营业时间', 'a 营业时间'],
+    ['restaurant', [hours('Hours'), { label: '营业时间', type: 'link' }], null, 'Hours 营业时间'],
+    ['hotel', [hours('营业时间'), pay('支付方法', zh)], null, '营业时间 支付方法', zh],
+    ['event', [hours('Opening hours')], null, 'Opening hours'],
+    // On a line somebody made, whoever is left alone there stands as any other; two of them stay together.
+    ['restaurant', [...on('x', a, hours('营业时间')), b], null, 'a b'],
+    ['restaurant', on('x', hours('营业时间'), a, b), null, 'a=b'],
+    ['restaurant', [...on('x', a, hours('营业时间'), b), c], null, 'a=b c'],
+    ['restaurant', [...on('x', a, b), hours('营业时间'), { ...c, line: 'whole' }], null, 'a=b c!'],
+    ['restaurant', [pay('支付方法', zh)], null, '支付方法', now[0]],
+    ['restaurant', [pay('Payment', en)], null, 'Payment', now[1]],
+    ['restaurant', [pay('支付方法', zh)], '支付方法', '支付方法', zh],
+    ['restaurant', [pay('Payment', [...en, 'Cheque'])], null, 'Payment', [...en, 'Cheque']],
+    ['restaurant', [pay('支付方法', [...zh].reverse())], null, '支付方法', [...zh].reverse()],
+    ['restaurant', [pay('怎么付', zh)], null, '怎么付', zh],
+  ];
+  const made = [];
+  for (const [type, criteria, filled] of cases) {
+    const { id, candidateId, read } = await withCandidate(world, { ...STAY, type, criteria });
+    const one = (await read()).criteria.find(({ label }) => label === filled);
+    const value = one?.type === 'text' ? '11–22' : [one?.options[0]];
+    if (one) await world.post(OWNER, 'save-candidate', { id: candidateId, values: { [one.id]: value } });
+    // Also what is archived counts as filled in.
+    if (one) await world.post(OWNER, 'archive', { ids: [candidateId] });
+    made.push({ id, read });
+  }
+  const cells = () => world.db.prepare('SELECT * FROM cells ORDER BY candidate_id, criterion_id').all();
+  const before = cells();
+  dropAdded(world);
+  for (const _ of ['first', 'again']) {
+    const adds = ADDED.map(([, , name]) => name);
+    for (const name of world.migrated) if (name.startsWith('005') && !adds.includes(name)) world.migrated.delete(name);
+    await plugin.onLoad(world.host(OWNER).userlessCtx);
+    for (const [index, [type, , , left, options]] of cases.entries()) {
+      const { criteria, candidates } = await made[index].read();
+      const shown = criteria.map(({ label, line }, at) => {
+        const joins = at > 0 && line === criteria[at - 1].line && !['auto', 'whole'].includes(line);
+        return `${at ? (joins ? '=' : ' ') : ''}${label}${line === 'whole' ? '!' : ''}`;
+      });
+      assert.equal(shown.join(''), left, `${index} ${type}`);
+      const shared = criteria.filter(({ line }) => !['auto', 'whole'].includes(line));
+      const alone = shared.filter(({ line }) => shared.filter((other) => other.line === line).length < 2);
+      assert.deepEqual(alone, [], `${index} ${type}`);
+      const { options: kept, colors } = criteria.at(-1) ?? {};
+      if (options) assert.deepEqual([kept, colors], [options, options.map((_, at) => at)], `${index} ${type}`);
+      assert.equal(candidates[0].opening_hours, null);
+    }
+    assert.deepEqual(cells(), before, 'nothing that was filled in is lost');
+  }
+});
+
+test('lunch and dinner become one span and back', () => {
+  // A span, and what it is as two. The other way round gives the same span.
+  for (const [one, two] of [
+    ['11:30-14:00', '11:30-14:00 /'],
+    ['11:30-16:00', '11:30-16:00 /'],
+    ['17:00-22:00', '/ 17:00-22:00'],
+    ['16:00-02:00', '/ 16:00-02:00'],
+    // It goes on through the break, so what is left to fill in are the times of that.
+    ['11:00-22:00', '11:00- -22:00'],
+    ['11:00-02:00', '11:00- -02:00'],
+    ['11:00-11:00', '11:00- -11:00'],
+    ['11:30-', '11:30- /'],
+    ['18:00-', '/ 18:00-'],
+    ['-14:00', '-14:00 /'],
+    ['-22:00', '/ -22:00'],
+  ]) {
+    const { closed: _, ...span } = day(one);
+    const { closed: __, ...meals } = day(two);
+    assert.deepEqual([parted(span), joined(meals)], [meals, span], one);
+  }
+  assert.deepEqual([parted({}), joined({})], [{}, {}]);
+  // What is wrong with two spans, and what TREK gets for those that are right: from the first opening to the last closing.
+  for (const [two, wrong, one] of [
+    ['11:30-14:00 17:00-22:00', undefined, '11:30-22:00'],
+    ['11:30-14:00 14:00-22:00', undefined, '11:30-22:00'],
+    ['11:30-14:00 17:00-01:00', undefined, '11:30-01:00'],
+    ['11:30-14:00 17:00-', undefined, '11:30-'],
+    ['11:30- -22:00', undefined, '11:30-22:00'],
+    ['11:30-14:00 /', undefined, '11:30-14:00'],
+    ['/ 17:00-01:00', undefined, '17:00-01:00'],
+    ['00:00-10:00 18:00-00:00', undefined, '00:00-00:00'],
+    ['00:00-10:00 18:00-02:00', 'dinner.close'],
+    ['00:00-10:00 18:00-22:00', undefined, '00:00-22:00'],
+    ['11:30-18:00 17:00-22:00', 'dinner.open'],
+    ['17:00-22:00 11:30-14:00', 'dinner.open'],
+    ['11:30- 11:30-', 'dinner.open'],
+    ['14:00-11:30 17:00-22:00', 'lunch.close'],
+    ['11:30-14:00 17:00-12:00', 'dinner.close'],
+    ['11:30-14:00 -13:00', 'dinner.close'],
+    ['11:30-14:00 -01:00', undefined, '11:30-01:00'],
+  ]) {
+    assert.equal(clashOf(day(two)), wrong, two);
+    assert.deepEqual(checkWeek(week(two, 'x')), wrong ? undefined : week(two, 'x'), two);
+    if (one) assert.deepEqual(JSON.parse(placeHours(week(two, 'x'))), week(one, 'x'), two);
+  }
+  // The same hours on days that follow each other, by their places in the week.
+  for (const [days, runs] of [
+    [['09:00-17:00'], '0-6'],
+    [['x', '09:00-17:00', '09:00-17:00', 'x', '09:00-17:00'], '0-0 1-2 3-3 4-6'],
+    [['09:00-17:00', '09:00-17:00 /'], '0-0 1-6'],
+  ])
+    assert.equal(runsOf(week(...days)).map(({ from, to }) => `${from}-${to}`).join(' '), runs);
 });
 
 test('pictures arrive in parts and stay in order', async (t) => {
@@ -562,13 +895,16 @@ test('pictures arrive in parts and stay in order', async (t) => {
     assert.equal((await shown())[1][1], reads);
   }
   // The pictures of another candidate are not for this one to arrange.
-  const { candidateId: other } = await withCandidate(world);
+  const { id: elsewhere, candidateId: other } = await withCandidate(world);
   const foreign = [];
   for (const label of ['A', 'B']) foreign.push((await world.picture(OWNER, other, { label })).id);
   const rows = () => world.db.prepare('SELECT id, position, label FROM images WHERE candidate_id = ?').all(other);
   const untouched = rows();
   await post('save-pictures', { candidate_id: candidateId, order: [foreign[1]], removed: [foreign[0]], labels: { [foreign[1]]: 'C' } });
   assert.deepEqual(rows(), untouched);
+  // Nor do those of a hidden comparison come along with others.
+  world.db.prepare('UPDATE comparisons SET travelers = ? WHERE id = ?').run(JSON.stringify([FRIEND]), elsewhere);
+  assert.deepEqual(await world.get(OWNER, 'thumbs', { ids: [own.id, ...foreign].join() }), { [own.id]: own.thumb });
   assert.deepEqual(await shown(), [arranged[0], [big.id, 'Venue'], arranged[2]]);
   await post('save-pictures', { candidate_id: candidateId, removed: [big.id] });
   assert.equal((await world.get(OWNER, 'picture', { id: big.id })).error, 'gone');
@@ -624,23 +960,27 @@ test('deleting a candidate or comparison leaves nothing behind', async (t) => {
   await world.picture(FRIEND, candidateId, { chars: 2 * PICTURE.part, upTo: 1 });
   await world.post(FRIEND, 'opinion', { candidate_id: candidateId, score: 8 });
   await world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN });
+  await world.post(FRIEND, 'sort', { comparison_id: id, by: 'custom', ids: [candidateId] });
   const rows = (table) => world.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
   assert.equal((await world.post(OWNER, 'delete-candidate', { id: candidateId })).error, 'not_archived');
   assert.equal(rows('candidates'), 1);
   await world.post(FRIEND, 'archive', { ids: [candidateId] });
   await world.post(OWNER, 'delete-candidate', { id: candidateId });
   assert.deepEqual(
-    ['candidates', 'images', 'image_parts', 'cells', 'opinions', 'trip_writes', 'comparisons', 'criteria'].map(rows),
-    [0, 0, 0, 0, 0, 0, 1, 3],
+    ['candidates', 'images', 'image_parts', 'cells', 'opinions', 'placings', 'trip_writes', 'comparisons', 'criteria', 'sorts'].map(rows),
+    [0, 0, 0, 0, 0, 0, 0, 1, 3, 1],
   );
   await world.post(OWNER, 'delete-comparison', { id });
-  assert.deepEqual(['comparisons', 'criteria'].map(rows), [0, 0]);
+  assert.deepEqual(['comparisons', 'criteria', 'sorts'].map(rows), [0, 0, 0]);
   assert.equal(world.trips[TRIP].places.length, 1, 'the trip keeps what was added');
 });
 
 test('a deleted trip takes its comparisons with it', async (t) => {
   const world = await setup(t);
-  const tables = ['comparisons', 'criteria', 'candidates', 'images', 'image_parts', 'cells', 'opinions', 'trip_writes'];
+  const tables = [
+    ...['comparisons', 'criteria', 'candidates', 'images', 'image_parts'],
+    ...['cells', 'opinions', 'placings', 'sorts', 'trip_writes'],
+  ];
   const stored = () => tables.map((table) => world.db.prepare(`SELECT * FROM ${table}`).all());
   const fill = async (trip, day) => {
     const post = (path, body) => world.route(FRIEND, 'POST', path, { body: { trip, ...body } });
@@ -653,7 +993,9 @@ test('a deleted trip takes its comparisons with it', async (t) => {
     });
     await world.picture(FRIEND, candidate, { trip });
     await post('/opinion', { candidate_id: candidate, score: 8 });
-    await post('/select', { candidate_id: candidate, start_day_id: day, end_day_id: day + 1 });
+    await post('/sort', { comparison_id: id, by: 'custom', ids: [candidate] });
+    const chosen = await post('/select', { candidate_id: candidate, choose: true, book: true, start_day_id: day, end_day_id: day + 1 });
+    assert.equal(chosen.error, undefined);
   };
   await fill(OTHER_TRIP, 201);
   const others = stored();
@@ -686,6 +1028,9 @@ test('an archived candidate comes back unchanged', async (t) => {
   const { id: second } = await world.post(OWNER, 'save-candidate', { comparison_id: id, name: 'B' });
   const other = await withCandidate(world);
   const ids = [first, second];
+  const { id: apart, candidateId: hidden } = await withCandidate(world);
+  await world.post(FRIEND, 'archive', { ids: [hidden] });
+  world.db.prepare('UPDATE comparisons SET travelers = ? WHERE id = ?').run(JSON.stringify([FRIEND]), apart);
   const select = { candidate_id: first, ...PLAN };
   // Each step: who asks for what, the error it gets, and who then has archived A and B, and why.
   for (const [user, action, input, error, a, b] of [
@@ -705,7 +1050,7 @@ test('an archived candidate comes back unchanged', async (t) => {
     [
       OWNER,
       'archive',
-      { ids, reasons: { [first]: 'mine', [second]: 'Too far' } },
+      { ids: [...ids, hidden], reasons: { [first]: 'mine', [second]: 'Too far', [hidden]: 'mine' } },
       undefined,
       [FRIEND, null],
       [OWNER, 'Too far'],
@@ -722,7 +1067,9 @@ test('an archived candidate comes back unchanged', async (t) => {
     [OWNER, 'archive-reason', { id: second, reason: '' }, undefined, [FRIEND, 'No lift'], [OWNER, null]],
     [OWNER, 'select', select, 'archived', [FRIEND, 'No lift'], [OWNER, null]],
     [FRIEND, 'opinion', { candidate_id: first, score: 7 }, undefined, [FRIEND, 'No lift'], [OWNER, null]],
-    [OWNER, 'restore', { ids }, undefined, null, null],
+    // Nor does one of a comparison that is not for them.
+    [OWNER, 'restore', { ids: [...ids, hidden] }, undefined, null, null],
+    [OWNER, 'restore', { ids: [hidden] }, 'gone', null, null],
     [OWNER, 'restore', { ids }, undefined, null, null],
     [OWNER, 'select', select, undefined, null, null],
   ]) {
@@ -751,7 +1098,91 @@ test('an archived candidate comes back unchanged', async (t) => {
   const [back] = (await read()).candidates;
   assert.deepEqual([back.id, back.position, back.opinions[0].score], [first, 0, 7], 'back where it was, scores kept');
   assert.equal((await other.read()).candidates[0].archived_at, null);
+  const [kept] = (await world.get(FRIEND, 'state', { id: apart })).comparison.candidates;
+  assert.deepEqual([kept.archived_by, kept.archive_reason], [FRIEND, null]);
   assert.deepEqual(world.trips[TRIP].places.length, 1);
+});
+
+test('an archived comparison keeps all it has and can still be edited', async (t) => {
+  const world = await setup(t);
+  const { id, candidateId, read } = await withCandidate(world);
+  const last = await withCandidate(world, { ...STAY, title: 'Last' });
+  const listed = async (one = id) => (await world.get(OWNER, 'state')).comparisons.find((other) => other.id === one);
+  const filed = async () => (await listed()).filed_by;
+  await world.post(FRIEND, 'opinion', { candidate_id: candidateId, score: 8 });
+  const before = await read();
+  assert.deepEqual((await listed()).candidates, ['山见旅馆']);
+  // Who asks for what, and who has archived it then. Two at once leave it with the first.
+  for (const [user, action, by] of [
+    [FRIEND, 'archive-comparison', FRIEND],
+    [OWNER, 'archive-comparison', FRIEND],
+    [OWNER, 'restore-comparison', null],
+    [FRIEND, 'restore-comparison', null],
+    [OWNER, 'archive-comparison', OWNER],
+  ]) {
+    assert.equal((await world.post(user, action, { id })).filed_by, by, `${user} ${action}`);
+    assert.equal(await filed(), by);
+  }
+  assert.deepEqual({ ...(await read()), filed_at: null, filed_by: null }, before);
+  // It is put away, not locked: whoever is at work on it can finish.
+  for (const [user, action, input] of [
+    [FRIEND, 'opinion', { candidate_id: candidateId, score: 9 }],
+    [OWNER, 'save-comparison', { ...STAY, id, criteria: [], title: 'Renamed' }],
+    [OWNER, 'save-candidate', { id: candidateId, name: 'B' }],
+    [OWNER, 'save-candidate', { comparison_id: id, name: 'C' }],
+  ])
+    assert.equal((await world.post(user, action, input)).error, undefined, action);
+  assert.deepEqual([(await listed()).title, await filed()], ['Renamed', OWNER]);
+  // Without one that is asked for, the latest that is not archived opens, or none.
+  const opens = async (query) => (await world.get(OWNER, 'state', query)).comparison?.title ?? null;
+  assert.deepEqual([await opens(), await opens({ id })], ['Last', 'Renamed']);
+  await world.post(OWNER, 'archive-comparison', { id: last.id });
+  assert.deepEqual([await opens(), await opens({ id: 'gone' })], [null, null]);
+  // All of them count towards the limit.
+  const row = world.db.prepare('INSERT INTO comparisons (id, trip_id, title, type, created_at, filed_at) VALUES (?, ?, ?, ?, ?, ?)');
+  for (let count = 2; count < 50; count += 1) row.run(`c${count}`, TRIP, 'x', 'hotel', '2027', '2027');
+  assert.equal((await world.post(OWNER, 'save-comparison', STAY)).error, 'too_many_comparisons');
+  await world.post(OWNER, 'delete-comparison', { id });
+  for (const action of ['archive-comparison', 'restore-comparison']) assert.equal((await world.post(OWNER, action, { id })).error, 'gone', action);
+});
+
+test('an archived comparison only gives places, and what was chosen stays so', async (t) => {
+  for (const type of ['hotel', 'restaurant']) {
+    const world = await setup(t);
+    const trip = world.trips[TRIP];
+    const times = type === 'hotel' ? { check_in: '15:00' } : { reservation_time: '19:00' };
+    const dated = { ...STAY, type, date_to: type === 'hotel' ? STAY.date_to : null };
+    const { id, candidateId: first, read } = await withCandidate(world, dated, times);
+    const ids = { A: first };
+    for (const name of ['B', 'C']) ids[name] = (await world.post(OWNER, 'save-candidate', { comparison_id: id, name, ...times })).id;
+    const send = (name, more) => world.post(OWNER, 'select', { candidate_id: ids[name], notes: 'N', ...more });
+    const stops = () => trip.days.flatMap(({ assignments }) => assignments).length;
+    // How many places, stops, and stays or bookings the trip has.
+    const has = () => [trip.places.length, stops(), trip.accommodations.length + trip.reservations.length];
+    const chosen = async () => (await read()).candidates.filter((one) => one.chosen).map((one) => one.name).join();
+    // The booking of the last one fails, so only its place gets there.
+    await send('A', PLAN);
+    world.fault = { at: type === 'hotel' ? 'accommodations.create' : 'reservations.create', when: 'before' };
+    assert.equal((await send('C', PLAN)).error, 'failed');
+    const before = has();
+    await world.post(FRIEND, 'archive-comparison', { id });
+    for (const more of [PLAN, { choose: true }, { book: true }, { start_day_id: 102 }, { end_day_id: 104 }])
+      assert.equal((await send('B', more)).error, 'filed', JSON.stringify(more));
+    assert.deepEqual(has(), before);
+    assert.deepEqual(await send('B'), { already: false, kept: false, left: false, booking: null });
+    assert.deepEqual(has(), [before[0] + 1, before[1], before[2]], 'a place and nothing else');
+    assert.deepEqual([trip.places.at(-1).notes, trip.places.at(-1).place_time], ['N', undefined]);
+    // Its place is there, and that is all it can get here. The rest is for when it is restored.
+    assert.deepEqual([await send('B'), await send('C')], [{ already: true }, { already: true }]);
+    const marks = async () => (await read()).candidates.map((one) => `${one.in_trip} ${one.chosen}`);
+    assert.deepEqual([await marks(), await chosen()], [['done true', 'done false', 'partial false'], '山见旅馆']);
+    await world.post(OWNER, 'restore-comparison', { id });
+    for (const name of ['B', 'C'])
+      assert.deepEqual(await send(name, PLAN), { already: false, kept: false, left: false, booking: 'new' }, name);
+    assert.deepEqual([await marks(), await chosen(), trip.places.length], [Array(3).fill('done true'), '山见旅馆、B、C'.replaceAll('、', ','), 3]);
+    trip.places = [];
+    assert.equal(await chosen(), '', 'gone from the trip');
+  }
 });
 
 test('repeated choosing adds a stay once', async (t) => {
@@ -764,7 +1195,6 @@ test('repeated choosing adds a stay once', async (t) => {
     { start_day_id: 104, end_day_id: 102 },
     { start_day_id: 102, end_day_id: 102 },
     { start_day_id: 202, end_day_id: 203 },
-    { end_day_id: null },
   ])
     assert.equal((await select(OWNER, days)).error, 'stay_days');
   assert.equal(trip.places.length, 0);
@@ -822,13 +1252,13 @@ test('the next try finishes an interrupted write', async (t) => {
         // Someone's own places, with the same name but another link or none, must not be mistaken for ours.
         const theirs = (id, website) => trip.places.unshift({ id, trip_id: TRIP, name: '山见旅馆', website });
         theirs(1, null);
-        const select = () => world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, book: true });
+        const select = () => world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN });
         world.fault = { at, when };
         assert.equal((await select()).error, 'failed', step);
         theirs(900, 'www.example.com');
         assert.notEqual((await read()).candidates[0].in_trip, 'done');
         await world.post(OWNER, 'save-candidate', { id: candidateId, ...change });
-        assert.deepEqual(await select(), { already: false, kept: false }, step);
+        assert.deepEqual(await select(), { already: false, kept: false, left: false, booking: 'new' }, step);
         assert.equal(trip.places.length, 3, step);
         const stops = trip.days.flatMap(({ assignments }) => assignments);
         assert.deepEqual([trip.accommodations.length, stops.length, trip.reservations.length], left, step);
@@ -838,7 +1268,7 @@ test('the next try finishes an interrupted write', async (t) => {
   }
 });
 
-test('another try on other dates moves what is still as Cairn sent it, and nothing else', async (t) => {
+test('another try moves only what Cairn sent', async (t) => {
   const own = (trip) => ({ place_id: trip.places[0].id });
   const stop = (trip, day) => trip.days.find(({ id }) => id === day).assignments[0];
   // The type, what fails at first, what somebody does in the trip before the next try, and then the stays or the days, the day of each
@@ -870,7 +1300,7 @@ test('another try on other dates moves what is still as Cairn sent it, and nothi
     const { candidateId, read } = await withCandidate(world, { ...STAY, type });
     const trip = world.trips[TRIP];
     const select = (start, end) =>
-      world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, start_day_id: start, end_day_id: end, book: true });
+      world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, start_day_id: start, end_day_id: end });
     world.fault = { at: fault[0], when: fault[1] };
     assert.equal((await select(102, 104)).error, 'failed', step);
     change?.(trip);
@@ -878,7 +1308,8 @@ test('another try on other dates moves what is still as Cairn sent it, and nothi
       world.fault = { at: again[0], when: again[1] };
       assert.equal((await select(103, 104)).error, 'failed', step);
     }
-    assert.deepEqual(await select(101, 103), { already: false, kept }, step);
+    const { already, kept: more } = await select(101, 103);
+    assert.deepEqual([already, more], [false, kept], step);
     const visits = trip.days.flatMap((day) => day.assignments.map(() => day.id));
     assert.deepEqual(type === 'hotel' ? trip.accommodations.map((stay) => `${stay.start_day_id}-${stay.end_day_id}`) : visits, days, step);
     assert.deepEqual(trip.reservations.map((booking) => booking.day_id), booked, step);
@@ -890,21 +1321,44 @@ test('each type is written with the keys of TREK', async (t) => {
   const world = await setup(t);
   const trip = world.trips[TRIP];
   const pick = (row, like) => Object.fromEntries(Object.keys(like).map((name) => [name, row?.[name]]));
-  const own = { name: 'A', website: 'https://example.com/a', address: 'Sprucetown', lat: 43.1, lng: 141.4 };
+  const contact = { phone: '000-0000', email: 'a@example.com' };
+  const own = { name: 'A', website: 'https://example.com/a', address: 'Sprucetown', lat: 43.1, lng: 141.4, ...contact };
   const clocks = { check_in: '15:00', check_in_end: '22:00', check_out: '10:00' };
   const at = (reservation_time, reservation_end_time = null) => ({ reservation_time, reservation_end_time });
-  // Type and dates of the comparison, times of the candidate, what is chosen; then the times on the place and on the booking.
-  for (const [type, dates, times, choice, placed, booked] of [
-    ['hotel', [2, 4], clocks, { start_day_id: 102, end_day_id: 104, ...clocks, book: true }, [], null],
-    ['restaurant', [2], at('19:00', '21:00'), { start_day_id: 102 }, ['19:00', '21:00'], null],
-    ['restaurant', [2], at('19:00', '21:00'), { start_day_id: 103, book: true }, ['19:00', '21:00'], ['3T19:00', '3T21:00']],
-    ['event', [1], at('2027-04-02T18:00', '2027-04-03T01:00'), { start_day_id: 103, book: true }, ['18:00', null], ['3T18:00', '4T01:00']],
-    ['tour', [2, 3], {}, { start_day_id: 102, book: true }, [null, null], ['2', '3']],
-    ['parking', [2, 4], at('08:00', '18:00'), { start_day_id: 101, book: true }, ['08:00', null], ['1T08:00', '3T18:00']],
-    ['other', [null], {}, { book: true }, [null, null], [null, null]],
-    ['other', [2], at(null, '18:00'), { book: true }, [null, '18:00'], ['2', '2T18:00']],
+  // As its admin has left them. The one for anything else was deleted.
+  const categories = { hotel: 1, restaurant: 2, event: 6, tour: 6, parking: 11, other: null };
+  const PLACE = { choose: true };
+  const BOOK = { choose: true, book: true };
+  // Type and dates of the comparison, times of the candidate, what is chosen; then the day it is on, or `ask` where that has to be asked
+  // for before it is booked; the times on the place and on the booking; and the opening hours the place gets, of the types that have some.
+  for (const [type, dates, times, choice, on, placed, booked, open] of [
+    ['hotel', [2, 4], clocks, BOOK, null, [], null],
+    ['hotel', [2, 4], clocks, PLACE, null, [], null],
+    ['hotel', [null], clocks, PLACE, 'ask', [], null],
+    ['hotel', [3], clocks, { ...BOOK, start_day_id: 102, end_day_id: 104 }, 'ask', [], null],
+    ['restaurant', [2], at('19:00', '21:00'), PLACE, 102, ['19:00', '21:00'], null],
+    ['restaurant', [2], { opening_hours: week('x', '11:30-14:00 17:00-01:00') }, PLACE, 102, [null, null], null, week('x', '11:30-01:00')],
+    ['parking', [2], { opening_hours: week('00:00-23:59', '08:00-') }, PLACE, 102, [null, null], null, week('00:00-23:59', '08:00-')],
+    ['event', [2], { opening_hours: week('x') }, PLACE, 102, [null, null], null],
+    ['restaurant', [2], at('19:00', '21:00'), BOOK, 102, ['19:00', '21:00'], ['2T19:00', '2T21:00']],
+    ['restaurant', [null], at('19:00', '21:00'), { ...BOOK, start_day_id: 103 }, 'ask', ['19:00', '21:00'], ['3T19:00', '3T21:00']],
+    ['event', [1], at('2027-04-02T18:00', '2027-04-03T01:00'), BOOK, 102, ['18:00', null], ['2T18:00', '3T01:00']],
+    ['event', [1], at('2027-04-02T18:00', '2027-04-03T01:00'), PLACE, 102, ['18:00', null], null],
+    // Of several days nobody said which, so only a booking for all of them is on the first.
+    ['tour', [2, 3], {}, BOOK, 102, [null, null], ['2', '3']],
+    ['tour', [2, 3], {}, PLACE, null, [null, null], null],
+    ['tour', [2, 3], at('2027-04-03T09:00'), PLACE, 103, ['09:00', null], null],
+    ['tour', [3, 3], {}, PLACE, 103, [null, null], null],
+    ['parking', [2, 4], at('08:00', '18:00'), BOOK, 102, ['08:00', null], ['2T08:00', '4T18:00']],
+    ['other', [null, 3], {}, PLACE, 103, [null, null], null],
+    ['other', [null], {}, PLACE, 'ask', [null, null], null],
+    ['other', [null], {}, BOOK, 'ask', [null, null], [null, null]],
+    ['other', [2], at(null, '18:00'), BOOK, 102, [null, '18:00'], ['2', '2T18:00']],
+    // Not a day of the trip.
+    ['other', [9], {}, BOOK, null, [null, null], ['9', null]],
   ]) {
-    const step = `${type} ${JSON.stringify(times)} ${JSON.stringify(choice)}`;
+    const step = `${type} ${JSON.stringify(dates)} ${JSON.stringify(times)} ${JSON.stringify(choice)}`;
+    const day = on === 'ask' ? (choice.start_day_id ?? null) : on;
     const date = (day) => (day ? `2027-04-0${day}` : null);
     Object.assign(trip, { places: [], accommodations: [], reservations: [] });
     trip.days.forEach((day) => (day.assignments = []));
@@ -913,23 +1367,25 @@ test('each type is written with the keys of TREK', async (t) => {
       { ...STAY, type, date_from: date(dates[0]), date_to: date(dates[1]) },
       { ...own, ...times },
     );
-    const send = () =>
-      world.post(FRIEND, 'select', { candidate_id: candidateId, notes: 'N', category_id: 6, ...choice });
-    assert.deepEqual(await send(), { already: false, kept: false }, step);
+    const send = () => world.post(FRIEND, 'select', { candidate_id: candidateId, notes: 'N', ...choice });
+    assert.equal((await world.get(FRIEND, 'choices', { candidate_id: candidateId })).booked.undated, on === 'ask', step);
+    assert.deepEqual(await send(), { already: false, kept: false, left: false, booking: choice.book ? 'new' : null }, step);
     assert.deepEqual(await send(), { already: true }, step);
     const [place] = trip.places;
     const [place_time, end_time] = placed;
-    const expected = { ...own, notes: 'N', category_id: 6, place_time, end_time };
+    const expected = { ...own, notes: 'N', category_id: categories[type], place_time, end_time };
     assert.deepEqual(pick(place, expected), expected, step);
-    const [stay] = trip.accommodations;
-    assert.deepEqual(pick(stay, clocks), type === 'hotel' ? clocks : pick(undefined, clocks), step);
+    assert.deepEqual('opening_hours' in place ? JSON.parse(place.opening_hours) : undefined, open, step);
+    assert.deepEqual(trip.days.flatMap(({ id, assignments }) => assignments.map(() => id)), type === 'hotel' || !day ? [] : [day], step);
+    const nights = { ...clocks, start_day_id: 102, end_day_id: 104 };
+    assert.deepEqual(trip.accommodations.map((stay) => pick(stay, nights)), type === 'hotel' && choice.book ? [nights] : [], step);
     const [booking] = trip.reservations;
     assert.equal(!!booking, !!booked, step);
     if (booked) {
       const [reservation_time, reservation_end_time] = booked.map((value) => value && `2027-04-0${value}`);
       const wanted = {
         ...{ title: 'A', type, status: 'pending', location: own.address, url: own.website, notes: 'N' },
-        ...{ place_id: place.id, day_id: choice.start_day_id ?? null, reservation_time, reservation_end_time },
+        ...{ place_id: place.id, day_id: day, reservation_time, reservation_end_time },
       };
       assert.deepEqual(pick(booking, wanted), wanted, step);
       trip.reservations.length = 0;
@@ -938,29 +1394,215 @@ test('each type is written with the keys of TREK', async (t) => {
   }
 });
 
+// The tower of these tests, and points north of it: a degree of latitude is 111,195 m.
+const TOWER = { lat: 43.06, lng: 141.35 };
+const north = (metres) => ({ lat: 43.06 + metres / 111_195, lng: 141.35 });
+
+test('only what is the same place is offered instead of a new one', async (t) => {
+  const world = await setup(t);
+  const trip = world.trips[TRIP];
+  const nowhere = { lat: null, lng: null };
+  const page = 'https://example.com/river-inn';
+  // The type, the candidate and a place of the trip, and whether that is not offered, offered, or offered and chosen already.
+  for (const [what, type, mine, theirs, expected] of [
+    ['the same name and spot', 'hotel', { name: '山见旅馆', ...TOWER }, { name: '山见旅馆', ...north(100) }, 'chosen'],
+    ['the name in another script, width and case', 'restaurant', { name: '河邊 ＣＡＦＥ', ...TOWER }, { name: '河边Cafe', ...TOWER }, 'chosen'],
+    ['the same name, without coordinates', 'hotel', { name: '山见旅馆', ...nowhere }, { name: '山见旅馆', ...TOWER }, 'chosen'],
+    ['the same name, without coordinates, at another number', 'restaurant', { name: '罗森', address: '河边路3号', ...nowhere }, { name: '罗森', address: '河边路18号' }, 'offered'],
+    ['the same name further down the road', 'restaurant', { name: '罗森', ...TOWER }, { name: '罗森', ...north(400) }, 'offered'],
+    ['another shop of the chain', 'restaurant', { name: '罗森', ...TOWER }, { name: '罗森', ...north(1500) }, null],
+    ['another shop of the chain, by its name', 'restaurant', { name: '罗森 河边店', ...TOWER }, { name: '罗森 车站店', ...north(80) }, null],
+    ['a name of signs only', 'other', { name: '★', ...TOWER }, { name: '☆', ...TOWER }, null],
+    ['the same page', 'hotel', { name: 'River Inn', website: `${page}/?utm_source=x`, ...TOWER }, { name: '河边旅馆', website: 'http://www.example.com/river-inn', ...north(300) }, 'offered'],
+    ['the same page, far away', 'hotel', { name: 'River Inn', website: page, ...TOWER }, { name: '河边旅馆', website: page, ...north(3000) }, null],
+    ['another page of the same site', 'hotel', { name: 'River Inn', website: `${page}?id=1`, ...TOWER }, { name: '河边旅馆', website: `${page}?id=2`, ...TOWER }, null],
+    ['the front page of a chain', 'restaurant', { name: 'A', website: 'https://example.com/', ...TOWER }, { name: 'B', website: 'https://example.com', ...north(300) }, null],
+    ['a link that is none', 'hotel', { name: 'River Inn', ...TOWER }, { name: '河边旅馆', website: 'n/a', ...TOWER }, null],
+    ['the branch after the name', 'restaurant', { name: '河边小馆', ...TOWER }, { name: '河边小馆（本店）', ...TOWER }, 'offered'],
+    ['the street after the name', 'restaurant', { name: 'Sunrise Cafe Riverside Branch', address: '12 Riverside', ...TOWER }, { name: 'Sunrise Cafe', ...TOWER }, 'offered'],
+    ['the kind of place after the name', 'hotel', { name: '山见', ...TOWER }, { name: '山见ホテル', ...TOWER }, 'offered'],
+    ['a longer name, further away', 'hotel', { name: '山见', ...TOWER }, { name: '山见酒店', ...north(300) }, null],
+    ['a longer name, without coordinates', 'hotel', { name: '山见', ...nowhere }, { name: '山见酒店', ...TOWER }, null],
+    ['a shop inside the building', 'restaurant', { name: '云杉百货 河边咖啡', address: '河边路3号', ...TOWER }, { name: '云杉百货', address: '河边路3号', ...TOWER }, null],
+    ['the restaurant of a hotel', 'restaurant', { name: '山见旅馆餐厅', ...TOWER }, { name: '山见旅馆', ...TOWER }, null],
+    ['the restaurant of a tower', 'restaurant', { name: '河边塔餐厅', ...TOWER }, { name: '河边塔', ...TOWER }, null],
+    ['the car park of a hotel', 'hotel', { name: '山见旅馆', ...TOWER }, { name: '山见旅馆停车场', ...TOWER }, null],
+    ['another floor', 'restaurant', { name: '河边小馆', ...TOWER }, { name: '河边小馆2店', address: '2', ...TOWER }, null],
+    ['a name of one letter', 'restaurant', { name: 'A', ...TOWER }, { name: 'A店', ...TOWER }, null],
+    ['two shops in one building', 'restaurant', { name: '河边咖啡', ...TOWER }, { name: '石桥面馆', ...TOWER }, null],
+  ]) {
+    trip.places = [{ id: 7, trip_id: TRIP, address: null, website: null, ...theirs }];
+    const { candidateId } = await withCandidate(world, { ...STAY, type }, { website: null, address: null, ...mine });
+    const { places, chosen } = await world.get(OWNER, 'choices', { candidate_id: candidateId });
+    assert.equal(chosen ? 'chosen' : places.length ? 'offered' : null, expected, what);
+  }
+  // The likeliest first, with what tells them apart.
+  trip.places = [
+    { id: 1, trip_id: TRIP, name: '山见旅馆', address: 'far', ...north(500) },
+    { id: 2, trip_id: TRIP, name: '山见酒店', address: '', website: page, phone: ' ', notes: '', ...TOWER },
+    { id: 3, trip_id: TRIP, name: '山见旅馆', address: 'near', ...north(50), phone: '1', email: 'a@example.com', website: page, notes: 'x', category_id: 1, opening_hours: '?' },
+  ];
+  const { candidateId } = await withCandidate(world, STAY, { website: page, ...TOWER });
+  const { places, chosen, made } = await world.get(OWNER, 'choices', { candidate_id: candidateId });
+  assert.deepEqual([chosen, made], [3, null]);
+  assert.deepEqual(places, [
+    { id: 3, name: '山见旅馆', address: 'near', distance: 50, mapped: true },
+    { id: 2, name: '山见酒店', address: null, distance: 0, mapped: true },
+    { id: 1, name: '山见旅馆', address: 'far', distance: 500, mapped: true },
+  ]);
+});
+
+test('a place of the trip gets what it lacks and keeps the rest', async (t) => {
+  const world = await setup(t);
+  const trip = world.trips[TRIP];
+  const contact = { phone: '000-0000', email: 'inn@example.com' };
+  const own = { address: '河边路3号', ...TOWER, website: 'https://example.com/inn', ...contact };
+  const hours = JSON.stringify(week('09:00-17:00'));
+  const empty = { address: null, lat: null, lng: null, website: '', phone: null, email: ' ', opening_hours: null, category_id: null, notes: null };
+  const filled = { address: 'X', lat: 1, lng: 2, website: 'https://x.example/', phone: '1', email: 'x@example.com', opening_hours: '[]?', category_id: 1, notes: 'Mine' };
+  const gained = { ...own, opening_hours: hours, category_id: 2, notes: 'N' };
+  for (const [what, theirs, expected] of [
+    ['nothing in it', empty, gained],
+    ['everything in it', filled, filled],
+    ['some of it', { ...empty, phone: '1', notes: 'Mine' }, { ...gained, phone: '1', notes: 'Mine' }],
+    ['a latitude alone', { ...empty, lat: 1 }, { ...gained, lat: 1, lng: null }],
+    ['a week that says nothing', { ...filled, opening_hours: JSON.stringify(week('')) }, { ...filled, opening_hours: hours }],
+  ]) {
+    trip.places = [{ id: 7, trip_id: TRIP, name: 'River Inn', ...theirs, place_time: '08:00' }];
+    const times = { opening_hours: week('09:00-17:00'), reservation_time: '19:00' };
+    const { candidateId, read } = await withCandidate(world, { ...STAY, type: 'restaurant' }, { ...own, ...times });
+    const select = (more) => world.post(OWNER, 'select', { candidate_id: candidateId, place_id: 7, choose: true, notes: 'N', ...more });
+    assert.deepEqual(await select(), { already: false, kept: false, left: false, booking: null }, what);
+    assert.deepEqual(trip.places, [{ id: 7, trip_id: TRIP, name: 'River Inn', ...expected, place_time: '08:00' }], what);
+    assert.equal((await read()).candidates[0].in_trip, 'done');
+  }
+  // What somebody writes while it is being added counts as there: it is looked at again right before.
+  trip.places = [{ id: 7, trip_id: TRIP, name: 'River Inn', ...empty }];
+  const { candidateId } = await withCandidate(world, STAY, own);
+  world.meanwhile = { before: /accommodation_id/, act: () => Object.assign(trip.places[0], { notes: 'Just now' }) };
+  await world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, place_id: 7 });
+  assert.deepEqual([trip.places[0].notes, trip.places[0].phone], ['Just now', own.phone]);
+});
+
+test('the trip gets a link as long as it takes one', async (t) => {
+  const world = await setup(t);
+  const site = 'https://www.booking.com/hotel/jp/x.html';
+  for (const [link, website] of [
+    [`${site}?a=1`, `${site}?a=1`],
+    [`${site}?a=${'x'.repeat(500)}`, site],
+    [`https://www.booking.com/${'x'.repeat(500)}`, null],
+    [null, null],
+  ]) {
+    const { candidateId } = await withCandidate(world, STAY, { website: link });
+    await world.post(OWNER, 'select', { candidate_id: candidateId, choose: true });
+    assert.equal(world.trips[TRIP].places.at(-1).website, website);
+  }
+});
+
+test('a linked place that is gone is refused', async (t) => {
+  const world = await setup(t);
+  const trip = world.trips[TRIP];
+  const { candidateId, read } = await withCandidate(world);
+  const select = (place_id) => world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, place_id });
+  for (const id of [7, 'x', 0]) assert.equal((await select(id)).error, id === 7 ? 'place_gone' : 'invalid');
+  assert.deepEqual([trip.places.length, trip.accommodations.length, (await read()).candidates[0].in_trip], [0, 0, 'none']);
+  assert.equal((await select(null)).error, undefined, 'the lock is free again');
+});
+
+test('what somebody has at their own place is used or left, never changed', async (t) => {
+  const THEIRS = [90, 190];
+  const plain = { notes: null, check_in: null, check_in_end: null, check_out: null };
+  const stay = (id, start_day_id, end_day_id, more) => ({ id, trip_id: TRIP, place_id: 7, start_day_id, end_day_id, ...plain, ...more });
+  const mine = { trip_id: TRIP, place_id: 7, title: 'Mine', type: 'other' };
+  const booking = (id, day, more) => ({ id, ...mine, reservation_time: `2027-04-0${day}`, ...more });
+  const whose = (id) => (THEIRS.includes(id) ? 'theirs' : 'ours');
+  const span = ({ id, place_id, start_day_id, end_day_id }) => `${whose(id)} at ${place_id} ${start_day_id}-${end_day_id}`;
+  const dated = ({ id, place_id, reservation_time }) => `${whose(id)} at ${place_id} ${reservation_time?.slice(0, 10)}`;
+  const visit = (day, { id, place_id }) => `${whose(id)} at ${place_id} on ${day}`;
+  // Place 7 and 8 are somebody's. Each try is where, from which day to which, what fails in it, and whether it is booked, or null for
+  // somebody who deletes the bookings. Then what the trip has, and what the last answer says about it.
+  for (const [what, type, before, tries, expected, says] of [
+    ['their stay on these dates', 'hotel', { accommodations: [stay(90, 101, 103)] }, [[7, 101, 103]], ['theirs at 7 101-103'], { booking: 'there' }],
+    ['their stay on other dates', 'hotel', { accommodations: [stay(90, 101, 102)] }, [[7, 102, 104]], ['theirs at 7 101-102', 'ours at 7 102-104'], {}],
+    // It reads exactly as Cairn would have sent it.
+    ['their stay was used, and the dates change', 'hotel', { accommodations: [stay(90, 101, 103)] }, [[7, 101, 103, ['places.update', 'before']], [7, 102, 104]], ['theirs at 7 101-103', 'ours at 7 102-104'], {}],
+    ['ours was made, and the dates change', 'hotel', {}, [[7, 101, 103, ['places.update', 'before']], [7, 102, 104]], ['ours at 7 102-104'], {}],
+    ['nobody knows whose stay it is', 'hotel', {}, [[7, 101, 103, ['accommodations.create', 'after']], [7, 102, 104]], ['ours at 7 101-103', 'ours at 7 102-104'], { kept: true }],
+    ['its answer was lost', 'hotel', {}, [[7, 101, 103, ['accommodations.create', 'after']], [7, 101, 103]], ['ours at 7 101-103'], {}],
+    ['another place of theirs', 'hotel', {}, [[7, 101, 103, ['places.update', 'before']], [8, 101, 103]], ['ours at 8 101-103'], {}],
+    ['another place, with their stay at the first', 'hotel', { accommodations: [stay(90, 101, 103)] }, [[7, 101, 103, ['places.update', 'before']], [8, 101, 103]], ['theirs at 7 101-103', 'ours at 8 101-103'], {}],
+    ['a new place after theirs', 'hotel', {}, [[7, 101, 103, ['places.update', 'before']], [null, 101, 103]], ['ours at 9 101-103'], {}],
+    ['theirs after a new place', 'hotel', {}, [[null, 101, 103, ['accommodations.create', 'after']], [7, 101, 103]], ['ours at 7 101-103'], { left: true }],
+    ['theirs in between', 'hotel', {}, [[null, 101, 103, ['accommodations.create', 'before']], [7, 101, 103, ['places.update', 'before']], [null, 101, 103]], ['ours at 9 101-103'], {}],
+    ['a new place whose answer was lost, then theirs, then the new one', 'hotel', {}, [[null, 101, 103, ['places.create', 'after']], [7, 101, 103, ['places.update', 'before']], [null, 101, 103]], ['ours at 9 101-103'], {}],
+    // Without a booking there is no stay either. One that an earlier try left is said.
+    ['their stay, and the place only', 'hotel', { accommodations: [stay(90, 101, 103)] }, [[7, null, null, null, false]], ['theirs at 7 101-103'], { booking: null }],
+    ['ours was made, then the place only', 'hotel', {}, [[7, 101, 103, ['places.update', 'before']], [7, null, null, null, false]], ['ours at 7 101-103'], { booking: null, kept: true }],
+    ['ours at a new place, then the place only', 'hotel', {}, [[null, 101, 103, ['accommodations.create', 'after']], [null, null, null, null, false]], ['ours at 9 101-103'], { booking: null, kept: true }],
+    ['their booking on this day', 'event', { reservations: [booking(90, 2)] }, [[7, 102]], ['theirs at 7 2027-04-02', 'ours at 7 on 102'], { booking: 'there' }],
+    ['their booking on another day', 'event', { reservations: [booking(90, 1)] }, [[7, 102]], ['theirs at 7 2027-04-01', 'ours at 7 2027-04-02', 'ours at 7 on 102'], {}],
+    ['their booking on the stop', 'event', { stops: [102], reservations: [booking(90, 2, { place_id: null, assignment_id: 190 })] }, [[7, 102]], ['theirs at null 2027-04-02', 'theirs at 7 on 102'], { booking: 'there' }],
+    ['their stop was used, and the day changes', 'event', { stops: [102] }, [[7, 102, null, ['places.update', 'before']], [7, 103]], ['ours at 7 2027-04-03', 'theirs at 7 on 102', 'ours at 7 on 103'], {}],
+    ['our stop, and the day changes', 'event', {}, [[7, 102, null, ['places.update', 'before']], [7, 103]], ['ours at 7 2027-04-03', 'ours at 7 on 103'], {}],
+    ['nobody knows whose stop it is', 'event', {}, [[7, 102, null, ['itinerary.assign', 'after']], [7, 103]], ['ours at 7 2027-04-03', 'ours at 7 on 102', 'ours at 7 on 103'], { kept: true }],
+    ['nobody knows whose stop it is, and another place', 'event', {}, [[7, 102, null, ['itinerary.assign', 'after']], [8, 102]], ['ours at 8 2027-04-02', 'ours at 7 on 102', 'ours at 8 on 102'], { kept: true }],
+    ['nobody knows whose stop it is, and its booking is deleted', 'event', {}, [[7, 102, null, ['itinerary.assign', 'after']], [7, 102], null, [7, 103]], ['ours at 7 2027-04-03', 'ours at 7 on 102', 'ours at 7 on 103'], { kept: true }],
+    ['our stop at another place', 'event', {}, [[7, 102, null, ['places.update', 'before']], [8, 102]], ['ours at 8 2027-04-02', 'ours at 8 on 102'], {}],
+  ]) {
+    const world = await setup(t);
+    const trip = world.trips[TRIP];
+    const { stops = [], ...rows } = before;
+    Object.assign(trip, { places: [7, 8].map((id) => ({ id, trip_id: TRIP, name: `Place ${id}` })) }, structuredClone(rows));
+    for (const day of stops) trip.days.find(({ id }) => id === day).assignments.push({ id: 190, day_id: day, place_id: 7, notes: null });
+    const { candidateId } = await withCandidate(world, { ...STAY, type }, { name: 'New' });
+    let answer;
+    for (const next of tries) {
+      if (!next) trip.reservations = [];
+      if (!next) continue;
+      const [place_id, start_day_id, end_day_id = null, fault, book = true] = next;
+      if (fault) world.fault = { at: fault[0], when: fault[1] };
+      answer = await world.post(OWNER, 'select', { candidate_id: candidateId, place_id, start_day_id, end_day_id, choose: true, book });
+      assert.equal(answer.error, fault ? 'failed' : undefined, what);
+      if (!fault) assert.equal(world.fault, null, what);
+    }
+    const has = type === 'hotel'
+      ? trip.accommodations.map(span)
+      : [...trip.reservations.map(dated), ...trip.days.flatMap((day) => day.assignments.map((stop) => visit(day.id, stop)))];
+    assert.deepEqual(has.sort(), [...expected].sort(), what);
+    assert.ok(trip.places.length <= 3, `${what}: one new place at most`);
+    assert.deepEqual(answer, { already: false, kept: false, left: false, booking: 'new', ...says }, what);
+    for (const [kind, list] of Object.entries(rows))
+      for (const row of list) assert.deepEqual(trip[kind].find(({ id }) => id === row.id), row, what);
+  }
+});
+
 test('a booking takes its own right, and ends after it starts', async (t) => {
   const world = await setup(t);
   const trip = world.trips[TRIP];
   const { candidateId } = await withCandidate(world, { ...STAY, type: 'tour' });
+  const { candidateId: inn } = await withCandidate(world);
   trip.can = { reservation_edit: false };
-  const select = (more) => world.post(FRIEND, 'select', { candidate_id: candidateId, ...more });
+  const select = (more) => world.post(FRIEND, 'select', { candidate_id: candidateId, choose: true, ...more });
   assert.deepEqual(
-    [(await world.get(FRIEND, 'choices')).can_book, (await world.get(OWNER, 'choices')).can_book],
+    [
+      (await world.get(FRIEND, 'choices', { candidate_id: candidateId })).can_book,
+      (await world.get(OWNER, 'choices', { candidate_id: candidateId })).can_book,
+    ],
     [false, true],
   );
   for (const [more, error, places] of [
     [{ book: true }, 'no_booking', 0],
-    [{ category_id: 99 }, 'invalid', 0],
+    [{ candidate_id: inn, book: true }, 'no_booking', 0],
     [{}, undefined, 1],
   ]) {
     assert.equal((await select(more)).error, error);
     assert.equal(trip.places.length, places);
   }
-  assert.equal(trip.reservations.length, 0);
+  assert.deepEqual([trip.reservations, trip.accommodations], [[], []]);
   // The dates of the comparison moved past the end of this one since it was saved.
   const { id, candidateId: late } = await withCandidate(world, { ...STAY, type: 'event', date_to: null }, { reservation_end_time: '2027-04-02T18:00' });
   await world.post(OWNER, 'save-comparison', { ...STAY, id, criteria: undefined, type: 'event', date_from: '2027-04-04', date_to: null });
-  assert.equal((await world.post(OWNER, 'select', { candidate_id: late, start_day_id: 103, book: true })).error, 'booking_times');
+  assert.equal((await world.post(OWNER, 'select', { candidate_id: late, choose: true, book: true })).error, 'booking_times');
   assert.equal(trip.places.length, 1);
 });
 
@@ -979,7 +1621,32 @@ test('only a stale lock can be taken over', async (t) => {
   lock(Date.now() - 1);
   world.fault = { at: 'places.create', when: 'after', busy: 1 };
   assert.equal((await select()).error, 'failed');
-  assert.deepEqual(await select(), { already: false, kept: false }, 'released although TREK refused the first try');
+  const added = { already: false, kept: false, left: false, booking: 'new' };
+  assert.deepEqual(await select(), added, 'released although TREK refused the first try');
+});
+
+test('the picture that stands for a comparison is one of its own', async (t) => {
+  const world = await setup(t);
+  const { id, candidateId: first } = await withCandidate(world);
+  const cover = async () => (await world.get(FRIEND, 'state')).comparisons.find((one) => one.id === id).cover;
+  const add = async (name) => (await world.post(OWNER, 'save-candidate', { comparison_id: id, name })).id;
+  const [second, third] = [await add('灯笼小馆'), await add('石桥旅舍')];
+  assert.equal(await cover(), null);
+  const { id: broken } = await world.picture(OWNER, first, { chars: PICTURE.part * 2, upTo: 1 });
+  assert.ok(broken);
+  assert.equal(await cover(), null, 'one that has not arrived');
+  const { id: later } = await world.picture(OWNER, third);
+  assert.equal(await cover(), later);
+  const { id: front } = await world.picture(OWNER, second, { text: 'front' });
+  await world.picture(OWNER, second, { text: 'back' });
+  assert.equal(await cover(), front);
+  // The one in the trip goes before the others, and an archived one is out.
+  await world.post(OWNER, 'select', { candidate_id: third, ...PLAN });
+  assert.equal(await cover(), later);
+  await world.post(OWNER, 'archive', { ids: [third] });
+  assert.equal(await cover(), front);
+  await world.post(OWNER, 'archive', { ids: [second] });
+  assert.equal(await cover(), null);
 });
 
 test('scores and reasons follow their rules', async (t) => {
@@ -1005,6 +1672,40 @@ test('scores and reasons follow their rules', async (t) => {
     assert.deepEqual(await send(change), [error, opinions], JSON.stringify(change));
 });
 
+test('everyone has an order of their own', async (t) => {
+  const world = await setup(t);
+  const { id, candidateId: a, read } = await withCandidate(world);
+  const add = async (name) => (await world.post(OWNER, 'save-candidate', { comparison_id: id, name })).id;
+  const [b, c] = [await add('B'), await add('C')];
+  const { candidateId: elsewhere } = await withCandidate(world);
+  world.trips[TRIP].canEditPlaces = false;
+  assert.equal((await read()).sort, null, 'nothing to start with');
+  world.broadcasts = 0;
+  // What a member who may only read asks for, and how it stands then. The order made by hand outlasts another choice.
+  for (const [input, expected] of [
+    [{ by: 'price', down: true }, { by: 'price', down: true, ids: [] }],
+    [{ by: 'custom', ids: [c, a, b] }, { by: 'custom', down: false, ids: [c, a, b] }],
+    [{ by: 'added', down: true }, { by: 'added', down: true, ids: [c, a, b] }],
+    [{ by: 'custom' }, { by: 'custom', down: false, ids: [c, a, b] }],
+    // What is gone, or of another comparison, has no place in it.
+    [{ by: 'custom', ids: [b, 'gone', elsewhere, a] }, { by: 'custom', down: false, ids: [b, a] }],
+    [{ by: 'name' }, 'invalid'],
+    [{ by: 'custom', ids: 'a' }, 'invalid'],
+    [{ by: 'custom', ids: [a, a] }, 'invalid'],
+    [{ by: 'custom', ids: Array.from({ length: 41 }, (_, at) => at) }, 'invalid'],
+  ]) {
+    const { error } = await world.post(FRIEND, 'sort', { comparison_id: id, ...input });
+    assert.deepEqual(error ?? (await read(FRIEND)).sort, expected, JSON.stringify(input));
+  }
+  assert.deepEqual([(await read()).sort, world.broadcasts], [null, 0], 'nobody else is told, or sees it');
+  await world.post(OWNER, 'sort', { comparison_id: id, by: 'custom', ids: [a, b, c] });
+  delete world.trips[TRIP].canEditPlaces;
+  await world.post(OWNER, 'archive', { ids: [b] });
+  await world.post(OWNER, 'delete-candidate', { id: b });
+  assert.deepEqual([(await read(FRIEND)).sort.ids, (await read()).sort.ids], [[a], [a, c]]);
+  assert.deepEqual((await read()).candidates.map(({ added_at: at }) => at), [null, null]);
+});
+
 test("a deleted account's traces go with it, and nobody else's", async (t) => {
   const world = await setup(t);
   for (const [user, name, reason] of [[OWNER, '山见旅馆', 'Too far'], [FRIEND, '河边塔', 'Too dear']]) {
@@ -1015,6 +1716,10 @@ test("a deleted account's traces go with it, and nobody else's", async (t) => {
     await world.post(user, 'select', { candidate_id: candidateId, ...PLAN });
     await world.post(user, 'archive', { ids: [candidateId], reasons: { [candidateId]: reason } });
     await world.picture(user, candidateId, { label: name });
+    await world.post(user, 'archive-comparison', { id });
+    for (const by of ['custom', 'price'])
+      for (const who of [OWNER, FRIEND])
+        await world.post(who, 'sort', { comparison_id: id, by, ids: by === 'custom' ? [candidateId] : [] });
   }
   const app = world.host(OWNER).run(plugin);
   const dump = await app.exportUserData(OWNER);
@@ -1024,21 +1729,35 @@ test("a deleted account's traces go with it, and nobody else's", async (t) => {
       comparisons: dump.comparisons.map(({ title }) => title),
       candidates: dump.candidates.map(({ name }) => name),
       archived: dump.archived.map((row) => row.archive_reason),
+      archived_comparisons: dump.archived_comparisons.map(({ title, filed_at: at }) => [title, !!at]),
       pictures: dump.pictures.map(({ candidate, label, picture }) => [candidate, label, !!picture]),
+      sorts: dump.sorts.map((row) => ({ ...row })),
     },
     {
       opinions: [['山见旅馆', 0, 'by 1'], ['河边塔', 0, 'by 1']],
       comparisons: ['山见旅馆'],
       candidates: ['山见旅馆'],
       archived: ['Too far'],
+      archived_comparisons: [['山见旅馆', true]],
       pictures: [['山见旅馆', '山见旅馆', true]],
+      sorts: ['山见旅馆', '河边塔'].map((title) => ({ title, sorted_by: 'price', down: 0, by_hand: [title] })),
     },
   );
+  // Of what is not for them any more they get back what they gave, without the words others may have changed since.
+  world.db.prepare('UPDATE comparisons SET travelers = ?').run(JSON.stringify([FRIEND]));
+  const less = await app.exportUserData(OWNER);
+  const said = less.opinions.map(({ candidate, score, comment }) => [candidate, score, comment]);
+  assert.deepEqual(said, [[null, 0, 'by 1'], [null, 0, 'by 1']]);
+  assert.equal(less.pictures[0].picture, dump.pictures[0].picture);
+  assert.doesNotMatch(JSON.stringify(less), /山见旅馆|河边塔|Too far|travelers/);
   await app.deleteUserData(OWNER);
   await app.deleteUserData(OWNER);
   for (const [table, column, left] of [
     ['opinions', 'user_id', [FRIEND, FRIEND]],
+    ['sorts', 'user_id', [FRIEND, FRIEND]],
+    ['placings', 'user_id', [FRIEND, FRIEND]],
     ['comparisons', 'created_by', [null, FRIEND]],
+    ['comparisons', 'filed_by', [null, FRIEND]],
     ['candidates', 'created_by', [null, FRIEND]],
     ['candidates', 'archived_by', [null, FRIEND]],
     ['images', 'created_by', [null, FRIEND]],

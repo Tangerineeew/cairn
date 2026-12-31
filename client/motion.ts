@@ -12,6 +12,9 @@ export type Spring = { d: number; v: number };
 export const RESPONSE = 0.36;
 export const QUICK = 0.2;
 
+// Whether things are to stay where they are and only fade.
+export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export function settle(spring: Spring, dt: number, response: number) {
   const pull = (2 * Math.PI) / response;
   const fade = Math.exp(-pull * dt);

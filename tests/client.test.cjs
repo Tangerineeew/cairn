@@ -2,13 +2,15 @@
 
 const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { build } = require('esbuild');
 const { JSDOM } = require('jsdom');
 const { renderToStaticMarkup } = require('react-dom/server');
-const { setup, network, withCandidate, manifest, OWNER, FRIEND, TRIP, STAY, PRICE } = require('./host.cjs');
+const { setup, network, withCandidate, manifest, OWNER, FRIEND, TRIP, STAY, PRICE, THIRD, GUEST } = require('./host.cjs');
 const { toAmap } = require('../shared/gcj.cjs');
 const { BOOKING_TYPES } = require('../shared/booking-types.cjs');
+const { PLATFORMS } = require('../shared/platforms.cjs');
 
 let bundle;
 let logic;
@@ -26,8 +28,12 @@ before(async () => {
       })
     ).outputFiles.find((file) => file.path.endsWith('.js')).text;
   const lib = {
-    contents: ['derive', 'maps', 'bookmark', 'i18n', 'booking-type', 'engine', 'values', 'marks', 'lines', 'platforms', 'regions', 'shared-place']
+    contents: [
+      ...['derive', 'maps', 'bookmark', 'i18n', 'booking-type', 'engine', 'values', 'marks', 'lines', 'platforms', 'regions'],
+      ...['shared-place', 'hours', 'comparisons', 'travelers', 'zoom', 'sort', 'chosen'],
+    ]
       .map((name) => `export * from './${name}';`)
+      .concat("export { matching } from './ui';")
       .join('\n'),
     resolveDir: path.dirname(client('x')),
     loader: 'ts',
@@ -45,7 +51,7 @@ before(async () => {
 async function until(check, what = 'Expected state was not reached') {
   const end = Date.now() + 3000;
   while (Date.now() < end) {
-    const found = check();
+    const found = await check();
     if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -53,7 +59,8 @@ async function until(check, what = 'Expected state was not reached') {
 }
 
 // The built client in a page of its own, talking to the real server code as `userId`.
-async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', platform = '' } = {}) {
+async function open(t, world, userId, look = {}) {
+  const { locale = 'zh', formFactor = 'desktop', platform = '', session = new Map(), sees = () => true, calm = true } = look;
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -63,7 +70,6 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', p
   const { window } = dom;
   Object.defineProperty(window.navigator, 'platform', { value: platform });
   const seen = { opened: [], asked: [], errors: [], posted: [], revealed: [] };
-  const session = new Map();
   let onEvent = () => {};
   window.addEventListener('error', (event) => seen.errors.push(event.message));
   // jsdom has the dialog element without its methods.
@@ -80,13 +86,27 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', p
     observe() {}
     disconnect() {}
   };
-  window.matchMedia = () => ({ matches: true });
+  window.IntersectionObserver = class {
+    constructor(tell) {
+      this.tell = tell;
+    }
+    observe(node) {
+      if (sees(node)) queueMicrotask(() => this.tell([{ isIntersecting: true }]));
+    }
+    disconnect() {}
+  };
+  window.matchMedia = (query) => ({ matches: calm || !query.includes('motion') });
   // A scale where every score is 10px from the next, starting at 11px.
   window.HTMLInputElement.prototype.getBoundingClientRect = () => ({ left: 0, width: 122 });
-  // Only the basket has a place, in the lower left corner.
+  // Only the basket has a place, in the lower left corner, and the bar above the cards, which is as wide as they are.
   const basket = { left: 24, right: 76, top: 624, width: 52, height: 52 };
   window.Element.prototype.scrollIntoView = function reveal() {
     seen.revealed.push(this.textContent);
+  };
+  const wide = formFactor === 'phone' ? 358 : 1120;
+  window.HTMLElement.prototype.getBoundingClientRect = function box() {
+    const [left, width] = this.classList.contains('toolbar') ? [(this.ownerDocument.body.clientWidth - wide) / 2, wide] : [0, 0];
+    return { left, right: left + width, top: 0, bottom: 0, width, height: 0 };
   };
   window.HTMLButtonElement.prototype.getBoundingClientRect = function box() {
     return this.className === 'basket' ? basket : { left: 0, right: 0, top: 0, width: 0, height: 0 };
@@ -105,6 +125,7 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', p
       return !seen.asked.refuse;
     },
     openExternal: (url) => seen.opened.push(url),
+    navigate: (to) => seen.opened.push(to),
     session: {
       get: async (key) => session.get(key),
       set: async (key, value) => {
@@ -160,6 +181,30 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', p
   };
   // The marks for what has to be filled in, and what a screen reader hears that from.
   const required = () => [doc.querySelectorAll('dialog .required[aria-hidden=true]').length, doc.querySelectorAll('dialog [aria-required=true]').length];
+  // Whether the comparison goes to the archive once something is chosen from it.
+  const files = async (on, label = '加入行程后，把这个对比归档') => {
+    const box = await until(() => field(label));
+    if (box.checked !== on) box.click();
+  };
+  // The window that asks what to add to the trip, once it is open and unless it is on its way out.
+  const asks = () => doc.querySelector('.asks:not(.leaving)');
+  // Goes on to it from what there is to know about a candidate, if anything; `add` then gives the `answer`, with `archives` as for `files`.
+  const ask = async () => {
+    const goes = 'dialog.wider:not(.leaving) [type=submit]:not([disabled])';
+    const next = await until(() => asks() ?? doc.querySelector(goes), 'Nothing to add');
+    if (next !== asks()) next.click();
+    return until(asks);
+  };
+  const add = async (answer, archives) => {
+    await ask();
+    if (archives !== undefined) await files(archives);
+    await click(answer, asks());
+  };
+  // The comparisons to switch to, with the open one in brackets.
+  const shelf = () =>
+    [...doc.querySelectorAll('.strip-tabs button, .deck li strong')]
+      .map((node) => (node.closest('[aria-selected=true], [aria-current=true]') ? `[${node.textContent}]` : node.textContent))
+      .join(' ');
   const slider = (name) => [...doc.querySelectorAll('[type=range]')].find((node) => node.ariaLabel.includes(name));
   const pointer = (kind, target, [clientX, clientY], pointerType = 'mouse') =>
     target.dispatchEvent(new window.PointerEvent(kind, { bubbles: true, isPrimary: true, pointerType, clientX, clientY }));
@@ -226,6 +271,11 @@ async function open(t, world, userId, { locale = 'zh', formFactor = 'desktop', p
     compose,
     compare,
     view: () => doc.querySelector('.board').dataset.view,
+    files,
+    asks,
+    ask,
+    add,
+    shelf,
     slider,
     drag,
     said: (name) => slider(name)?.getAttribute('aria-valuetext'),
@@ -251,6 +301,25 @@ const price = (id, more = {}) => ({
   position: 0,
   opinions: [],
   values: { p: { ...PRICE, at: '2027-01-01T00:00:00Z', ...more } },
+});
+
+// A rule that begins with a class reaches whatever has that class. More than one file has these on purpose; any other name needs one that
+// is free, or belongs here once every rule for it fits all of them.
+const SHARED = `
+  beside chip choices eyebrow file finds good grow head hide hint link mends more outcome part quiet
+  rating refused round row select start sub suggest taken tool trek-btn trek-input under unset warnings with-button words
+`;
+test('a class name has one meaning', () => {
+  const client = path.join(__dirname, '../client');
+  const css = fs.readFileSync(path.join(client, 'style.css'), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+  const owned = new Set([...css.matchAll(/(?:^|[},])\s*\.([\w-]+)(?=[^{}]*\{)/g)].map(([, name]) => name));
+  const users = new Map();
+  for (const file of fs.readdirSync(client).filter((name) => name.endsWith('.tsx')))
+    for (const [, text] of fs.readFileSync(path.join(client, file), 'utf8').matchAll(/className=("[^"]*"|\{.*)/g))
+      for (const [, words] of text.matchAll(/["'`]([^"'`]*)["'`]/g))
+        for (const name of words.split(/\s+/)) if (owned.has(name)) users.set(name, (users.get(name) ?? new Set()).add(file));
+  const spread = [...users].filter(([, files]) => files.size > 1).map(([name]) => name);
+  assert.deepEqual(spread.sort(), SHARED.trim().split(/\s+/));
 });
 
 test('only comparable prices compete for the lowest', () => {
@@ -559,7 +628,7 @@ test('the bookmark is explained in the words of the browser at hand', (t) => {
   }
 });
 
-test('a map link or the text of an app gives the place, and nothing that is in doubt', () => {
+test('a map link or shared text gives the place', () => {
   const { readShared, ledTo } = logic;
   const wb = (p) => `http://wb.amap.com/?p=${encodeURIComponent(p)}&src=pc_share`;
   const [naver, google, amap] = ['https://naver.me/AbCd1234', 'https://maps.app.goo.gl/AbCd1234', 'https://surl.amap.com/AbCd1234'];
@@ -655,6 +724,24 @@ test('a map link or the text of an app gives the place, and nothing that is in d
     const found = readShared(`Tower\n${line}\n${google}`).rating;
     assert.deepEqual(found && [found.score, found.max], rating ?? null, line);
   }
+  // A number to call and an address to write to, wherever they stand, and neither a postcode nor a price.
+  for (const [line, phone, email = ''] of [
+    ['电话：000-0000', '000-0000'],
+    ['Phone: +81 11-000-0000', '+81 11-000-0000'],
+    ['02-000-0000', '02-000-0000'],
+    ['+81 (0)11 000 0000', '+81 (0)11 000 0000'],
+    ['060-0000', ''],
+    ['12345678', ''],
+    ['电话：暂无', ''],
+    [`电话：${'1'.repeat(51)}`, ''],
+    ['邮箱：tower@example.com', '', 'tower@example.com'],
+    ['tower@example.com', '', 'tower@example.com'],
+    ['tower@example', ''],
+    ['营业时间：09:00-17:00', ''],
+  ]) {
+    const found = readShared(`河边塔\n${zh}\n${line}\n${amap}`);
+    assert.deepEqual([found.name, found.address, found.phone, found.email], ['河边塔', zh, phone, email], line);
+  }
   for (const [text, why] of [
     [`河边塔\n${google}\n${amap}`, 'several'], ['https://a.example/ https://b.example/', 'several'],
     ['今天天气很好', 'unknown'], ['', 'unknown'], ['[네이버 지도]', 'unknown'], [`${'河边塔 '.repeat(2000)}${amap}`, 'unknown'],
@@ -662,7 +749,7 @@ test('a map link or the text of an app gives the place, and nothing that is in d
     assert.equal(readShared(text), why, text.slice(0, 40));
 });
 
-test('a shared place is filled in, and its coordinates are looked up when asked to', async (t) => {
+test('a shared place is filled in', async (t) => {
   const world = await setup(t);
   await withCandidate(world);
   const [asked, { route }] = [[], world];
@@ -692,7 +779,7 @@ test('a shared place is filled in, and its coordinates are looked up when asked 
   assert.equal(says(), '已从分享文字取得名称、地址，坐标请在“地点”中搜索');
   assert.equal(app.doc.querySelector('.drawer[data-open]'), null);
   assert.equal(app.field('评分来源').value, '');
-  assert.doesNotMatch(app.doc.querySelector('.fold .sub').textContent, /NAVER/, 'nothing is sold on a map');
+  assert.equal(app.field('价格来源').value, '', 'nothing is sold on a map');
   await until(() => app.button(`搜索“${name}”`));
   assert.deepEqual([app.field('搜索地点').value, asked], [name, []], 'the name is there to be looked up, and nothing was asked');
   await app.click(`搜索“${name}”`);
@@ -751,7 +838,7 @@ test('a shared place is filled in, and its coordinates are looked up when asked 
   await until(() => filled()[0] === '河边塔');
   assert.deepEqual([filled(), says()], [['河边塔', '云杉路3号', '22.28', '114.16', amap], '已从链接取得名称、地址、坐标']);
   assert.deepEqual(asked.slice(2), [['/read', google], ['/read', amap]], 'and nothing is searched for');
-  assert.doesNotMatch(app.doc.querySelector('.fold .sub').textContent, /高德/);
+  assert.equal(app.field('价格来源').value, '');
 
   // All that is said where a map gives no coordinates, once with the drawer open or on its bar. The name that is there is what to look for,
   // and once it is found nothing asks for it any more.
@@ -844,7 +931,7 @@ test('two people take a stay into the trip', async (t) => {
   await until(() => first.text().includes('须在行程日期内'));
   await first.type('退房', '2027-04-04');
   await first.click('新建');
-  await until(() => first.doc.querySelector('.toolbar h2')?.textContent === '河边两晚');
+  await until(() => first.shelf() === '[河边两晚]');
 
   await first.click('添加候选');
   await first.readFrom(link);
@@ -881,16 +968,18 @@ test('two people take a stay into the trip', async (t) => {
   await until(() => first.text().includes('安 尚未完成打分'));
   assert.match(first.text(), /平均 102 人中 1 人已打分/);
   first.drag('山见旅馆', [5]);
-  await until(() => first.text().includes('所有成员均已打分'));
+  await until(() => first.text().includes('所有人都已打分'));
   assert.match(first.text(), /平均 7.52 人中 2 人已打分/);
 
   await first.click('选定');
-  await until(() => first.field('入住')?.value === '102' && first.field('退房').value === '104');
-  assert.deepEqual(first.required(), [2, 2]);
-  assert.match(first.field('写进备注').value, /^价格：JP¥54,400（.*2 人，含税费，来自 Jalan，记录于\d+月\d+日）/);
-  assert.match(first.text(), /缺少坐标/);
-  await first.click('加入行程');
-  await until(() => first.text().includes('已加入行程'));
+  await until(() => /缺少坐标/.test(first.doc.querySelector('.warnings')?.textContent));
+  await first.add('加入并创建预订');
+  // What was chosen is shown before the comparison goes, and the message with the way back comes after that.
+  await until(() => first.doc.querySelector('.won')?.textContent);
+  await until(() => trip.accommodations.length);
+  assert.deepEqual([first.notices(), first.button('恢复对比')], [[], undefined]);
+  await until(() => first.notices().length);
+  assert.match(trip.places[0].notes, /^价格：JP¥54,400（.*2 人，含税费，来自 Jalan，记录于\d+月\d+日）/);
   assert.deepEqual(
     [
       trip.places.map(({ name }) => name),
@@ -898,7 +987,8 @@ test('two people take a stay into the trip', async (t) => {
     ],
     [['山见旅馆'], [[102, 104]]],
   );
-  assert.deepEqual([first.errors, second.errors, first.notices()[0]], [[], [], '山见旅馆 已加入行程']);
+  assert.deepEqual([first.errors, second.errors], [[], []]);
+  await until(() => first.notices()[0] === '已归档“河边两晚”撤销');
 });
 
 test('an unreadable page leaves a usable form', async (t) => {
@@ -1000,8 +1090,7 @@ test('a new link replaces only what the last page gave', async (t) => {
   // It makes way for that by itself, and says what it was.
   await until(() => !app.doc.querySelector('.drawer[data-open]'));
   assert.equal(app.doc.querySelector('.says').textContent, '已从 Jalan 读取 5 项填入了名称、地址、坐标、评分、图片。');
-  assert.deepEqual([app.field('评分来源').value, app.field('价格来源')], ['Jalan', null]);
-  assert.match(app.doc.querySelector('.fold .sub').textContent, /Jalan$/, 'the price has it too');
+  assert.deepEqual(['评分来源', '价格来源'].map((name) => app.field(name).value), ['Jalan', 'Jalan']);
   await app.type('地址', 'My street');
   await paste('b');
   answer('b', { name: 'B' });
@@ -1277,7 +1366,8 @@ for (const formFactor of ['desktop', 'phone'])
     await world.post(OWNER, 'save-comparison', { ...STAY, id, criteria: [...criteria.map((one) => ({ id: one.id })), bath] });
     const values = { [criteria[0].id]: { ...PRICE, amount: 54400 } };
     const link = 'https://www.jalan.net/yad000000/';
-    await world.post(OWNER, 'save-candidate', { comparison_id: id, id: ids.甲, values, notes: '早到可寄存', website: link });
+    const contact = { website: link, phone: '011-000-0000', email: 'a@example.com' };
+    await world.post(OWNER, 'save-candidate', { comparison_id: id, id: ids.甲, values, notes: '早到可寄存', ...contact });
     await world.picture(OWNER, ids.甲, { label: '大厅' });
     const app = await open(t, world, OWNER, { formFactor });
     const form = () => app.doc.querySelector('dialog');
@@ -1295,6 +1385,8 @@ for (const formFactor of ['desktop', 'phone'])
     for (const [name, part] of [
       ['编辑备注', 'notes'],
       ['编辑链接', 'website'],
+      ['编辑电话', 'phone'],
+      ['编辑邮箱', 'email'],
       ['编辑价格明细', criteria[0].id],
       ['填写时间', 'times'],
       ['填写坐标', 'coordinates'],
@@ -1306,6 +1398,17 @@ for (const formFactor of ['desktop', 'phone'])
     // What is in it to press does its own thing, and selected words are for copying.
     await app.click('Jalan');
     assert.deepEqual([app.opened, form()], [[link], null]);
+    let copied;
+    for (const [works, label, text, said] of [[true, '电话', '011-000-0000', '已复制电话'], [false, '邮箱', 'a@example.com', '复制失败，请再点一次']]) {
+      app.doc.execCommand = () => {
+        copied = app.doc.querySelector('.rows textarea').value;
+        return works;
+      };
+      await app.click(`复制${label} ${text}`);
+      await until(() => app.notices().includes(said));
+      const left = app.doc.querySelectorAll('.rows textarea, a[href^="tel:"], a[href^="mailto:"]').length;
+      assert.deepEqual([copied, left, form()], [text, 0, null]);
+    }
     app.window.getSelection().selectAllChildren(row('早到可寄存').querySelector('dd'));
     row('早到可寄存').click();
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1330,6 +1433,8 @@ for (const formFactor of ['desktop', 'phone'])
     await app.click('取消');
     await app.click('返回总览');
     await app.click('查看 乙 的详情');
+    // Few have these, so nobody is asked for them.
+    assert.deepEqual([!!app.button('填写备注'), app.button('填写电话'), app.button('填写邮箱')], [true, undefined, undefined]);
     await app.click('为 乙 添加图片');
     await at('pictures');
 
@@ -1337,6 +1442,9 @@ for (const formFactor of ['desktop', 'phone'])
     await app.compare('甲甲', '乙');
     await app.click('编辑甲甲：备注');
     await at('notes');
+    await app.click('编辑甲甲：电话');
+    await at('phone');
+    assert.ok(app.button('复制邮箱 a@example.com'));
     await app.click('未填写', [...app.doc.querySelectorAll('[role=row], .group-of')].find((one) => one.textContent.includes('早到可寄存')));
     await at('notes');
     assert.deepEqual([app.view(), app.errors], ['compare', []]);
@@ -1395,6 +1503,307 @@ async function scored(t, scores = { 甲: 8, 乙: 6, 丙: 4 }, user = OWNER, look
   return { world, app, ids, stored, refresh, all: () => app.compare(...names) };
 }
 
+// Whatever has no value comes last either way round, and what cannot be compared is not.
+test('candidates are sorted by what they have', () => {
+  const criteria = [{ id: 'p', type: 'money', label: 'Price', basis: 'total' }, { id: 'r', type: 'rating', label: 'Rating' }];
+  const price = (amount, more) => ({ p: { ...PRICE, amount, ...more } });
+  const rated = (score, source) => ({ r: { score, max: 5, ...(source && { source }) } });
+  const list = (all) => Object.entries(all).map(([id, { score, ...more }], position) => ({
+    id, position, values: {}, archived_at: null, opinions: score === undefined ? [] : [{ user_id: 1, score }], ...more,
+  }));
+  const members = [{ id: 1, name: 'A' }];
+  const rates = { base: 'JPY', rates: { JPY: 1, EUR: 0.01 } };
+  const sort = (all, by, down, ids = []) =>
+    logic.sorted({ ...STAY, criteria, candidates: list(all) }, members, rates, { by, down, ids }).map(({ id }) => id).join('');
+  const scores = { a: { score: 6 }, b: {}, c: { score: 0 }, d: { score: 9 } };
+  const prices = { a: { values: price(300) }, b: {}, c: { values: price(200) }, d: { values: price(1, { currency: 'EUR' }) }, e: { values: price(100, { tax: 'excluded' }) } };
+  const ratings = { a: { values: rated(3, 'Booking') }, b: { values: rated(4.9, 'Jalan') }, c: {}, d: { values: rated(4.5, 'Booking') }, e: { values: rated(5) } };
+  for (const [all, by, down, expected, ids] of [
+    [scores, 'average', true, 'dabc'],
+    [scores, 'average', false, 'adbc'],
+    [prices, 'price', false, 'dcaeb'],
+    [prices, 'price', true, 'acdeb'],
+    [ratings, 'rating', true, 'dabec'],
+    [ratings, 'rating', false, 'adbec'],
+    [scores, 'added', true, 'dcba'],
+    [scores, 'added', false, 'abcd'],
+    // What was added since comes last.
+    [scores, 'custom', false, 'dabc', ['d', 'a']],
+  ])
+    assert.equal(sort(all, by, down, ids), expected, `${by} ${down}`);
+  const offers = (all) => logic.offersOf({ ...STAY, criteria, candidates: list(all) }, rates);
+  assert.deepEqual(offers(scores).map(({ by }) => by), ['average', 'added', 'custom'], 'only what there is');
+  assert.deepEqual([offers(prices), offers(ratings)].map((all) => !!all[1].note), [true, true], 'and why some stand apart');
+});
+
+test('everyone puts the candidates in an order of their own', async (t) => {
+  const { world, ids } = await scored(t, { 甲: 8, 乙: 6, 丙: 4 }, null);
+  world.trips[TRIP].canEditPlaces = false;
+  const app = await open(t, world, FRIEND);
+  const order = () => app.cards('grid');
+  const sorts = () => app.posted.filter((body) => 'by' in body);
+  await until(() => order() === '甲乙丙');
+  const place = ({ style }) => /translate(?:3d)?\((-?[\d.]+)px, ?(-?[\d.]+)px/.exec(style.cssText).slice(1).map(Number);
+  const [first, , last] = [...app.doc.querySelectorAll('.card')].map(place);
+  // By hand, which whoever may not edit can do as well.
+  assert.deepEqual(await app.carry('丙', [last[0] + 60, last[1] + 60], [first[0] + 60, first[1] + 60]), ['丙 first']);
+  await until(() => order() === '丙甲乙');
+  assert.match(app.notices()[0], /已改为自定义排序/);
+  await until(() => sorts().length === 1);
+  assert.deepEqual([sorts()[0].by, sorts()[0].ids], ['custom', [ids.丙, ids.甲, ids.乙]]);
+  // By key and by button, told to whoever cannot see it.
+  app.button('查看 丙 的详情').focus();
+  app.press('ArrowRight', { shiftKey: true });
+  await until(() => order() === '甲丙乙');
+  await until(() => [...app.doc.querySelectorAll('[role=status]')].some((node) => node.textContent === '丙：第 2 个，共 3 个'));
+  await app.click('选择 甲');
+  await app.click('调整顺序');
+  await app.click('移到最后');
+  await until(() => order() === '丙乙甲');
+  // It is there again next time, and only for them.
+  await until(async () => (await world.get(FRIEND, 'state')).comparison.sort?.ids.join() === [ids.丙, ids.乙, ids.甲].join());
+  const again = await open(t, world, FRIEND);
+  await until(() => again.cards('grid') === '丙乙甲');
+  const other = await open(t, world, OWNER);
+  await until(() => other.cards('grid') === '甲乙丙');
+  await again.click('排序：自定义');
+  const item = (name) => [...again.doc.querySelectorAll('.menu > button')].find((node) => node.textContent.startsWith(name));
+  await until(() => item('平均分'));
+  assert.deepEqual([item('价格'), item('网站评分')], [undefined, undefined]);
+  item('平均分').click();
+  await until(() => again.cards('grid') === '甲乙丙');
+  await again.click('排序：平均分，从高到低');
+  await until(() => item('从低到高'));
+  item('从低到高').click();
+  await until(() => again.cards('grid') === '丙乙甲');
+  assert.deepEqual([app.errors, again.errors], [[], []]);
+});
+
+test('each comparison keeps its own order', async (t) => {
+  const { world, app, ids, shows } = await shelved(t, FOUR);
+  const order = (title, names) => {
+    const wanted = [...names].map((name) => title + name).join('');
+    return until(() => app.cards('grid') === wanted, wanted);
+  };
+  const by = async (name) => {
+    (await until(() => [...app.doc.querySelectorAll('button')].find((node) => /^排序：/.test(node.ariaLabel)))).click();
+    (await until(() => [...app.doc.querySelectorAll('.menu > button')].find((node) => node.textContent.startsWith(name)))).click();
+  };
+  const go = async (title) => {
+    await app.click(title);
+    await until(() => app.shelf().includes(`[${title}]`));
+  };
+  await go('住处');
+  await order('住处', '甲乙');
+  app.button('查看 住处甲 的详情').focus();
+  app.press('ArrowRight', { shiftKey: true });
+  await order('住处', '乙甲');
+  await go('晚餐');
+  await order('晚餐', '甲乙');
+  await by('添加时间');
+  await order('晚餐', '乙甲');
+  // This is of the first one, whichever is open.
+  await app.click('撤销', app.doc.querySelector('.notice'));
+  await until(() => app.posted.filter((body) => body.by).length === 3);
+  await order('晚餐', '乙甲');
+  await go('住处');
+  await order('住处', '甲乙');
+  // Refused twice in a row, it goes back to what was saved last.
+  await go('晚餐');
+  const { route } = world;
+  let refuse;
+  const waits = new Promise((resolve) => (refuse = resolve));
+  world.route = async (...args) => (args[2] === '/sort' ? waits.then(() => ({ error: 'failed', status: 500 })) : route(...args));
+  await by('最早的在前');
+  await order('晚餐', '甲乙');
+  app.button('查看 晚餐甲 的详情').focus();
+  app.press('ArrowRight', { shiftKey: true });
+  await order('晚餐', '乙甲');
+  refuse();
+  await until(() => app.button('排序：添加时间，最新的在前'));
+  assert.equal((await world.get(OWNER, 'state', { id: ids.晚餐 })).comparison.sort.by, 'added');
+  await shows('住处 [晚餐] 演出 备选');
+  assert.deepEqual(app.errors, []);
+});
+
+test('what stands out says when, where and what everyone thought', async (t) => {
+  const { world, ids, stored } = await scored(t, { 甲: 8, 乙: 6, 丙: 4 }, null);
+  const { id: comparison_id } = (await world.get(OWNER, 'state')).comparison;
+  await world.post(OWNER, 'save-candidate', { id: ids.甲, comparison_id, name: '甲', address: '河边路 3 号' });
+  await world.post(OWNER, 'opinion', { candidate_id: ids.甲, score: 0 });
+  await world.post(FRIEND, 'opinion', { candidate_id: ids.乙, score: null });
+  const stay = { choose: true, book: true, start_day_id: 102, end_day_id: 104 };
+  const choose = (name) => world.post(OWNER, 'select', { candidate_id: ids[name], ...stay });
+  await choose('甲');
+  const app = await open(t, world, OWNER);
+  const texts = (selector) => [...app.doc.querySelectorAll(selector)].map((node) => node.textContent);
+  await until(() => texts('.lead-text > *').length);
+  const { place_id: place } = (await stored()).find(({ id }) => id === ids.甲);
+  assert.deepEqual(
+    [texts('.lead-text > p'), texts('.lead-text li b').sort(), texts('.rise > .chip, .pager')],
+    [['4/2 – 4/4', '河边路 3 号'], ['0', '8'], []],
+  );
+  await app.click('在行程中查看');
+  assert.deepEqual(app.opened, [`/trips/${TRIP}?tab=plan&place=${place}`]);
+  // The next one has neither an address nor a score, so there is no line for them.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await choose('乙');
+  app.event(`plugin:${manifest.id}:changed`);
+  await until(() => texts('[data-lead=set] strong').join('') === '乙');
+  assert.deepEqual(texts('[data-lead=set] .lead-text > *'), ['4/2 – 4/4', '在行程中查看']);
+  assert.deepEqual(app.errors, []);
+});
+
+test('the day of something chosen is its own before that of its comparison', () => {
+  logic.setLocale('zh');
+  for (const [type, own, from, to, expected] of [
+    ['restaurant', '2027-04-03T18:00', '2027-04-02', '2027-04-04', /4\D*3\D* 18:00$/],
+    ['restaurant', null, '2027-04-02', null, /^4\D*2\D*$/],
+    ['hotel', null, '2027-04-02', '2027-04-04', /^4\D*2\D*4\D*4\D*$/],
+    ['event', null, null, null, /^$/],
+  ])
+    assert.match(
+      logic.whenText({ reservation_time: own, reservation_end_time: null, check_in: '15:00' }, { type, date_from: from, date_to: to }),
+      expected,
+      `${type} ${own}`,
+    );
+});
+
+for (const formFactor of ['desktop', 'phone'])
+  test(`several that were chosen are turned on a ${formFactor}`, async (t) => {
+    const phone = formFactor === 'phone';
+    const { world, ids } = await scored(t, { 甲: 9, 乙: 8, 丙: 7, 丁: 6 }, null);
+    for (const name of ['丙', '甲', '丁']) {
+      await world.post(OWNER, 'select', { candidate_id: ids[name], choose: true, book: false });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // Looking through them takes no right to edit.
+    world.trips[TRIP].canEditPlaces = false;
+    const app = await open(t, world, FRIEND, { formFactor });
+    const names = (selector) => [...app.doc.querySelectorAll(`${selector} strong`)].map((node) => node.textContent).join('');
+    const front = async (name, place) => {
+      await until(() => names('[data-lead=set]') === name, `Not in front: ${name}`);
+      assert.equal(app.doc.querySelector('.pager .at').textContent, `${place} / 3已选定 3 个，第 ${place} 个：${name}`);
+    };
+    // Those behind can be brought to the front and nothing else.
+    await front('丁', 1);
+    const behind = [...app.doc.querySelectorAll('[data-lead=behind]')];
+    assert.equal(behind.length, 2);
+    for (const node of behind) {
+      const reached = [...node.querySelectorAll('button')].filter((one) => !one.closest('[inert]'));
+      assert.deepEqual(reached.map(({ tabIndex }) => tabIndex), [-1]);
+    }
+    assert.equal(names('.card:has(.rise > .chip)'), '');
+    await app.click('下一个已选定的候选');
+    await front('甲', 2);
+    await app.click('翻到 丙');
+    await front('丙', 3);
+    // By hand it goes round, a short push being enough, and up or down it does nothing.
+    const { left, top } = { left: 100, top: 400 };
+    const pull = async (name, dx, dy) => {
+      const target = app.button(`查看 ${name} 的详情`);
+      for (const [kind, share] of [['pointerdown', 0], ['pointermove', 0.5], ['pointermove', 1], ['pointerup', 1]])
+        app.pointer(kind, target, [left + dx * share, top + dy * share], phone ? 'touch' : 'mouse');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    await pull('丙', -120, 10);
+    await front('丁', 1);
+    await pull('丁', 120, -10);
+    await front('丙', 3);
+    await pull('丙', 10, -120);
+    await front('丙', 3);
+    if (!phone) {
+      app.press('ArrowRight');
+      await front('丁', 1);
+      await until(() => app.doc.activeElement.ariaLabel === '查看 丁 的详情');
+      app.press('ArrowLeft');
+      await front('丙', 3);
+      app.press('End');
+      assert.equal(app.doc.activeElement.ariaLabel, '查看 乙 的详情');
+    }
+    // It opens like any other, and what is opened there is in front afterwards.
+    await app.click('查看 丙 的详情');
+    await until(() => app.view() === 'details');
+    await app.click('上一个候选');
+    await app.click('返回总览');
+    await front('甲', 2);
+    await app.compare('甲', '乙');
+    assert.equal(names('.card:is([data-shape=head], [data-shape=tile])'), '甲乙');
+    assert.deepEqual(app.errors, []);
+  });
+test('one of several that were chosen goes into the basket', async (t) => {
+  const { world, ids } = await scored(t, { 甲: 9, 乙: 8, 丙: 7 }, null);
+  for (const name of ['甲', '乙']) {
+    await world.post(OWNER, 'select', { candidate_id: ids[name], choose: true, book: false });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const app = await open(t, world, OWNER);
+  const front = () => app.doc.querySelector('[data-lead=set] strong')?.textContent;
+  await until(() => front() === '乙');
+  // Keys and screen readers come to them first, whatever their score.
+  assert.deepEqual([...app.doc.querySelectorAll('.card strong')].map((name) => name.textContent), ['乙', '甲', '丙']);
+  // Straight beside it, or down to it: both ways a turn becomes a throw.
+  for (const from of [[400, 645], [400, 300]]) {
+    assert.deepEqual(await app.carry('乙', from, [50, 650]), ['乙 first']);
+    await until(() => front() === '甲' && !app.doc.querySelector('.pager'));
+    await app.click('撤销');
+    await until(() => front() === '乙');
+  }
+  // Chosen out of a comparison, with another one looked at last, the new one is in front all the same.
+  await app.click('翻到 甲');
+  await until(() => front() === '甲');
+  await app.compare('甲', '丙');
+  await app.click('选定', app.doc.querySelector('.lay'));
+  await app.add('只加地点', false);
+  await until(() => front() === '丙');
+  assert.deepEqual(app.errors, []);
+});
+
+// What a comparison says about itself, in the order it said it.
+const watchShow = (app) => {
+  const seen = [];
+  const look = () => {
+    const now = app.doc.querySelector('.board')?.dataset.show ?? (app.doc.querySelector('.confetti') ? 'confetti' : 'still');
+    if (seen.at(-1) !== now) seen.push(now);
+  };
+  new app.window.MutationObserver(look).observe(app.doc.body, { subtree: true, childList: true, attributes: true });
+  return seen;
+};
+test('opening what was chosen shows it once, and anything cuts that short', async (t) => {
+  const { world, ids } = await scored(t, { 甲: 8, 乙: 6, 丙: 4 }, null);
+  await world.post(OWNER, 'select', { candidate_id: ids.乙, choose: true, book: true, start_day_id: 102, end_day_id: 104 });
+  await world.post(OWNER, 'save-comparison', { ...STAY, title: '另一个' });
+  const app = await open(t, world, OWNER, { calm: false });
+  const spoken = () => [...app.doc.querySelectorAll('.board > .hide[role=status]')].map((node) => node.textContent).join('');
+  const seen = watchShow(app);
+  await until(() => app.button(STAY.title));
+  await app.click(STAY.title);
+  await until(() => seen.includes('confetti') && seen.at(-1) === 'still');
+  assert.deepEqual(seen.filter((one) => one !== 'still'), ['plain', 'lift', 'part', 'confetti']);
+  assert.equal(app.cards('grid').length, 3);
+  await until(() => spoken() === '恭喜，这个Cairn已经完成了！');
+  assert.equal(app.doc.querySelector('.won').textContent, '恭喜，这个Cairn已经完成了！');
+  // Neither coming back from the details nor what others do plays it again.
+  const length = seen.length;
+  await app.click('查看 乙 的详情');
+  await until(() => app.view() === 'details');
+  await app.click('返回总览');
+  await until(() => app.view() === 'overview');
+  app.event(`plugin:${manifest.id}:changed`);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(seen.length, length);
+  // Opened again it does, until somebody goes on.
+  await app.click('另一个');
+  await until(() => !app.doc.querySelector('.won')?.textContent);
+  await app.click(STAY.title);
+  await until(() => seen.at(-1) === 'plain');
+  app.press('Shift', {}, app.doc.body);
+  await until(() => seen.at(-1) === 'still');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(seen.slice(length), ['plain', 'still']);
+  assert.deepEqual(app.errors, []);
+});
+
 test('a score is saved once on release', async (t) => {
   const { app, ids, all } = await scored(t);
   const shown = () => app.cards('grid');
@@ -1407,9 +1816,9 @@ test('a score is saved once on release', async (t) => {
   await until(() => app.text().includes('有人不接受'));
   await app.click('返回总览');
   await until(() => shown() === '甲乙丙');
-  await app.click('按最新分数排序');
+  await app.click('重新排序');
   await until(() => shown() === '丙乙甲');
-  assert.equal(app.button('按最新分数排序'), undefined);
+  assert.equal(app.button('重新排序'), undefined);
   // Back where it was: nothing to save.
   await app.click('对比 3 个候选');
   await until(() => app.slider('丙'));
@@ -1505,7 +1914,7 @@ test('a price that does not compete says why beside it', async (t) => {
     const app = await open(t, world, OWNER, { locale });
     const card = (name) =>
       [...app.doc.querySelectorAll('.card')].find((node) => node.querySelector('strong').textContent === name);
-    const note = (name) => card(name).querySelector('.cost').textContent.replace(/^\S*\d\s*/, '');
+    const note = (name) => card(name).querySelector('.note')?.textContent ?? '';
     await until(() => card('甲')?.querySelector('.best'));
     assert.deepEqual(['甲', '乙', '丙', '丁', '戊'].map(note), notes);
     // Opened, it is explained in full, and once.
@@ -1605,7 +2014,7 @@ test('cards leave from and land in the middle of the pile and the basket', (t) =
   for (const id of ['a', 'b']) assert.deepEqual(middle(engine.shown().get(id)), middle(pile));
 });
 
-test('a card that has arrived stands on whole pixels, without a layer of its own', (t) => {
+test('a card that has arrived stands on whole pixels', (t) => {
   let frame;
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
@@ -1645,6 +2054,91 @@ test('a card that has arrived stands on whole pixels, without a layer of its own
         assert.doesNotMatch(css(id), /\.(?!00)\d\dpx/, `${what}: ${id} on whole pixels`);
     }
   }
+});
+
+// Three fifths for the others beside what is chosen, or one above the other where that is too narrow.
+test('what is chosen stands apart from the others', (t) => {
+  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), requestAnimationFrame: () => 1 });
+  t.after(() => ['matchMedia', 'requestAnimationFrame'].forEach((name) => delete globalThis[name]));
+  const layout = (more) => {
+    const engine = new logic.Engine();
+    const { row = ['a', 'b', 'c', 'd', 'e', 'f', 'g'], chosen = ['a'] } = more;
+    engine.layout = { ...engine.layout, w: 1280, h: 720, area: { x: 40, y: 150, w: 1200 }, row, chosen, front: 'a', ahead: 48, ...more };
+    return engine;
+  };
+  // What is seen of a card, however small it lies behind the one in front.
+  const seen = ({ x, y, w, h, s }) => ({ x, y, w: w * s, h: h * s });
+  const phone = { phone: true, w: 390, h: 700, area: { x: 16, y: 180, w: 358 }, ledge: 72 };
+  const [two, three, five] = ['ab', 'abc', 'abcde'].map((ids) => ({ chosen: [...ids] }));
+  for (const [what, more, beside, showing = 1] of [
+    ['a desktop', {}, true],
+    ['two', two, true, 2],
+    ['three', three, true, 3],
+    ['three, with the last in front', { ...three, front: 'c' }, true, 3],
+    ['five', { ...five, w: 1440, area: { x: 60, y: 150, w: 1320 } }, true, 5],
+    ['a narrow window', { ...three, w: 700, area: { x: 20, y: 150, w: 660 } }, false, 3],
+    ['a phone', phone, false],
+    ['three on a phone', { ...phone, ...three }, false, 3],
+    ['a desktop with a lot to say', { ...three, about: 260 }, true, 3],
+    ['a phone with a lot to say', { ...phone, about: 260 }, false],
+    ['all of them', { ...three, row: three.chosen }, true, 3],
+  ]) {
+    const engine = layout(more);
+    const boxes = engine.boxes();
+    const { row, chosen, front, area } = engine.layout;
+    const { foot } = engine;
+    const lead = boxes.get(front);
+    assert.equal(chosen.filter((id) => boxes.get(id).o > 0).length, showing, `${what}: how many show`);
+    for (const id of row) {
+      const box = seen(boxes.get(id));
+      assert.ok(box.x >= area.x - 1 && box.x + box.w <= area.x + area.w + 1 && box.y >= area.y + 48, `${what}: ${id} is in the area`);
+      assert.ok(engine.extent >= box.y + box.h, `${what}: ${id} can be scrolled into sight`);
+      const stacked = chosen.includes(id);
+      if (stacked && id !== front && boxes.get(id).o) {
+        assert.ok(Math.max(lead.x - box.x, box.x + box.w - lead.x - lead.w) >= 5, `${what}: ${id} shows behind the one in front`);
+        assert.ok(boxes.get(id).z < lead.z && box.h <= lead.h, `${what}: ${id} is no higher than it`);
+      }
+      for (const other of row) {
+        if (other === id || (stacked && chosen.includes(other))) continue;
+        const near = seen(boxes.get(other));
+        const apart = box.x + box.w <= near.x || near.x + near.w <= box.x || box.y + box.h <= near.y || near.y + near.h <= box.y;
+        assert.ok(apart, `${what}: ${id} and ${other} do not overlap`);
+      }
+    }
+    for (const id of row.slice(chosen.length)) {
+      const { x, y } = boxes.get(id);
+      assert.ok(beside ? x >= area.x + area.w * 0.4 : y >= lead.y + lead.h, `${what}: ${id} is on its side`);
+      if (chosen.length > 1 && !beside) assert.ok(y >= foot.y + 44, `${what}: ${id} is below the buttons`);
+    }
+    assert.deepEqual([foot.x, foot.w, foot.y >= lead.y + lead.h], [lead.x, lead.w, true]);
+  }
+  // Whichever is in front, it lies in the same place.
+  const fronts = three.chosen.map((front) => ({ ...layout({ ...three, front }).boxes().get(front) }));
+  assert.deepEqual(fronts, [fronts[0], fronts[0], fronts[0]]);
+  // What it says never makes the picture lower than it is wide by much, nor the card lower than it was.
+  for (const h of [500, 900, 1600]) {
+    const [bare, told] = [0, 160].map((about) => layout({ h, about }).boxes().get('a'));
+    assert.ok(told.h >= bare.h && told.p >= told.w * 0.9 - 68, `${h}`);
+  }
+  for (const row of [['a'], ['a', 'b', 'c']]) {
+    const { x, w } = layout({ row, chosen: row }).boxes().get('a');
+    assert.equal(Math.round(x + w / 2), 640, 'without others it lies in the middle');
+  }
+  // First held up where it lies, then over its new place, and at last in it. The others that were chosen go there along with it.
+  const steps = [{ chosen: [], phase: 'plain' }, { chosen: [], phase: 'lift' }, { ...three, phase: 'part' }, three].map((more) =>
+    layout({ raised: 'a', ...more }).boxes(),
+  );
+  const [plain, lift, part, end] = steps.map((boxes) => boxes.get('a'));
+  assert.ok(lift.w > plain.w && lift.z > 100 && part.z > 100 && part.y < end.y && part.x === end.x);
+  for (const id of ['b', 'd']) {
+    assert.deepEqual(steps[0].get(id), steps[1].get(id));
+    assert.deepEqual(steps[2].get(id), steps[3].get(id));
+  }
+  // A held card finds its place among the others only.
+  const engine = layout({});
+  const [b, c] = ['b', 'c'].map((id) => engine.boxes().get(id));
+  const over = ({ x, y, w, h }) => engine.placeAt(x + w / 2, y + h / 2);
+  assert.deepEqual([over(b), over(c), over(end)], [0, 1, null]);
 });
 
 test('archiving a selection can be taken back', async (t) => {
@@ -1807,7 +2301,7 @@ for (const formFactor of ['desktop', 'phone'])
     await app.click('恢复');
     await until(() => app.cards('grid') === '甲乙丙丁');
 
-    await app.click(formFactor === 'phone' ? '取消' : '取消选择');
+    await app.click('取消选择');
     await theirs('archive', { ids: [ids.丙] });
     await until(() => app.cards('grid') === '甲乙丁');
     await until(() => /宁已归档“丙”/.test(app.notices()[0]));
@@ -1899,49 +2393,303 @@ test('a candidate archived meanwhile cannot be chosen', async (t) => {
   const { world, app, ids } = await scored(t);
   await app.click('查看 甲 的详情');
   await app.click('选定');
-  await until(() => app.field('入住')?.value === '102');
-  const leaves = async (day) => {
-    app.field('退房').click();
-    (await until(() => app.option(day))).click();
-  };
-  await leaves('102');
-  await app.click('加入行程');
-  await until(() => /^退房.*须晚于入住日$/.test(app.revealed.at(-1)));
-  assert.equal(app.doc.activeElement === app.field('退房'), true);
-  await leaves('104');
+  await until(() => app.doc.querySelector('.warnings'));
   await world.post(FRIEND, 'archive', { ids: [ids.甲] });
-  await app.click('加入行程');
+  await app.add('加入并创建预订');
   await until(() => app.text().includes('请先恢复'));
   assert.equal(world.trips[TRIP].places.length, 0);
 });
 
-test('choosing shows the link the trip gets', async (t) => {
+// A trip of four, one of them a guest, with a comparison for some of them: 甲 was scored by 宁 and 禾, 乙 by 宁 alone.
+async function together(t, travelers, { user = OWNER, ...look } = {}) {
   const world = await setup(t);
-  const site = 'https://www.booking.com/hotel/jp/x.html';
-  const { id } = await withCandidate(world, { ...STAY, type: 'other' }, { name: '短', website: `${site}?a=1` });
-  for (const [name, website] of [
-    ['长', `${site}?a=${'x'.repeat(500)}`],
-    ['超', `https://www.booking.com/${'x'.repeat(500)}`],
-    ['空', null],
-  ])
-    await world.post(OWNER, 'save-candidate', { comparison_id: id, name, website });
-  const app = await open(t, world, OWNER);
-  for (const [name, link, website] of [
-    ['短', `${site}?a=1`, `${site}?a=1`],
-    ['长', site, site],
-    ['超', '超过 500 个字符，不写入行程', null],
-    ['空', '未填写，不写入行程', null],
-  ]) {
-    await app.click(`查看 ${name} 的详情`);
-    await app.click('选定');
-    const facts = await until(() => app.doc.querySelector('dialog .facts'));
-    assert.equal([...facts.querySelectorAll('dt')].find((node) => node.textContent === '链接').nextSibling.textContent, link);
-    await app.click('加入行程');
-    await until(() => !app.doc.querySelector('dialog'));
-    assert.equal(world.trips[TRIP].places.at(-1).website, website);
-    await app.click('返回总览');
-    await until(() => app.view() === 'overview');
+  world.trips[TRIP].members.push(THIRD, GUEST);
+  const { id } = await world.post(OWNER, 'save-comparison', { ...STAY, guests: 4 });
+  const ids = {};
+  for (const [name, scores] of Object.entries({ 甲: { [FRIEND]: 0, [THIRD]: 8 }, 乙: { [FRIEND]: 9 } })) {
+    ids[name] = (await world.post(OWNER, 'save-candidate', { comparison_id: id, name })).id;
+    for (const [by, score] of Object.entries(scores)) await world.post(Number(by), 'opinion', { candidate_id: ids[name], score });
   }
+  const put = (list) => world.db.prepare('UPDATE comparisons SET travelers = ? WHERE id = ?').run(list && JSON.stringify(list), id);
+  put(travelers);
+  const stored = () => {
+    const { travelers: list, guests } = world.db.prepare('SELECT travelers, guests FROM comparisons WHERE id = ?').get(id);
+    return [list && JSON.parse(list).sort(), guests];
+  };
+  const app = await open(t, world, user, look);
+  await until(() => app.doc.querySelector('.toolbar, .start'));
+  const refresh = () => app.event(`plugin:${manifest.id}:changed`);
+  // The list of people, and what it says beside each name.
+  const picker = () => app.field('出行人');
+  const rows = () => [...app.doc.querySelectorAll('.choosing .tick')];
+  const row = (name) => rows().find((node) => node.textContent.replace(/^.(?=[安宁禾小])/, '').startsWith(name));
+  const tick = async (...names) => {
+    if (!rows().length) (await until(picker)).click();
+    for (const name of names) (await until(() => row(name), `Nobody: ${name}`)).querySelector('input').click();
+  };
+  const ticked = () => rows().filter((node) => node.querySelector('input').checked).map((node) => node.textContent).join();
+  return { world, app, id, ids, put, stored, refresh, picker, rows, row, tick, ticked };
+}
+
+test('only those a comparison is for count, and a guest has nothing to score', async (t) => {
+  const { app } = await together(t, [OWNER, THIRD, GUEST]);
+  await until(() => app.cards('grid').length === 2);
+  const people = app.doc.querySelector('.people');
+  assert.deepEqual(
+    [...people.querySelectorAll('.avatar')].map((node) => [node.textContent, node.dataset.late]),
+    [['安', 'true'], ['禾', 'true'], ['小', undefined]],
+  );
+  assert.ok(app.text().includes('安、禾 尚未完成打分'));
+  // The 0 and the 9 are of somebody it is not for, so they change neither the average nor the order. Colours go by the place among all of
+  // the trip.
+  assert.match(app.doc.querySelector('.grid, .board').textContent, /平均 8/);
+  assert.ok(!app.text().includes('有人不接受'));
+  assert.equal(app.cards('grid'), '甲乙');
+  const colour = (name) => [...people.querySelectorAll('.avatar')].find((node) => node.textContent === name).style.background;
+  assert.equal(colour('禾'), 'rgb(180, 83, 42)');
+  people.click();
+  const lines = await until(() => app.doc.querySelector('.going'));
+  assert.deepEqual([...lines.querySelectorAll('li')].map((node) => node.textContent), ['安安尚未完成打分', '禾禾尚未完成打分', '小小满']);
+  assert.match(lines.textContent, /只有出行人能看到这个对比/);
+  await app.click('编辑出行人');
+  await until(() => app.doc.activeElement === app.field('出行人'));
+  await app.click('关闭');
+
+  await app.click('查看 甲 的详情');
+  await until(() => app.text().includes('2 人中 1 人已打分'));
+  await app.click('选定');
+  const told = (await until(() => app.doc.querySelector('.warnings'))).textContent;
+  assert.match(told, /安 尚未打分/);
+  assert.ok(!/宁|小满/.test(told), 'neither the one it is not for nor the guest is waited for');
+  await app.add('加入并创建预订', false);
+  await until(() => !app.doc.querySelector('dialog'));
+  assert.match(app.world.trips[TRIP].accommodations[0].notes, /^出行人：安、禾、小满$/m);
+  await until(() => app.doc.querySelector('[data-lead=set] .given'));
+  const given = [...app.doc.querySelectorAll('.given li')].map((node) => node.textContent);
+  assert.deepEqual(given, ['禾禾8'], 'what stands out has their scores only');
+  assert.deepEqual(app.errors, []);
+});
+
+for (const formFactor of ['desktop', 'phone'])
+  test(`whoever comes along is chosen on a ${formFactor}`, async (t) => {
+    const { app, id, world, put, stored, picker, row, rows, tick, ticked } = await together(t, null, { formFactor });
+    await until(() => app.cards('grid').length === 2);
+    // A new one is for everyone, and always for whoever makes it.
+    // A phone has them all behind one button.
+    const deck = () => app.doc.querySelector('.deck-button');
+    const isOpen = (title) => (deck() ? deck().textContent.startsWith(title) : app.shelf().includes(`[${title}]`));
+    deck()?.click();
+    await app.click('新建对比');
+    await app.click('餐厅');
+    await app.type('名称', '晚餐');
+    assert.match((await until(picker)).textContent, /全员/);
+    assert.ok(app.doc.querySelector('dialog:not(.deck)').textContent.includes('只有选中的人能看到这个对比。'));
+    await tick();
+    await until(() => ticked().startsWith('全员'));
+    assert.equal(rows().length, 5);
+    assert.ok(row('安').querySelector('input').disabled);
+    await tick('全员');
+    await until(() => ticked() === '安安你');
+    assert.equal(app.field('人数').value, '1');
+    await tick('宁', '小满');
+    await until(() => app.field('人数').value === '3');
+    assert.ok(row('全员').querySelector('input').indeterminate);
+    await app.click('新建');
+    await until(() => isOpen('晚餐') && !app.doc.querySelector('dialog'));
+    const made = world.db.prepare("SELECT travelers, guests FROM comparisons WHERE title = '晚餐'").get();
+    assert.deepEqual([JSON.parse(made.travelers).sort(), made.guests], [[OWNER, FRIEND, GUEST], 3]);
+
+    // Later: the number of guests goes along until it was changed by hand, and all of them again is everyone.
+    const edit = async () => {
+      await until(() => !app.doc.querySelector('dialog'));
+      await app.click('编辑对比');
+      await until(picker);
+    };
+    deck()?.click();
+    const titles = () => [...app.doc.querySelectorAll('.strip-tabs button, .deck li strong')];
+    (await until(() => titles().find((node) => node.textContent === 'Two nights'))).click();
+    await until(() => isOpen('Two nights'));
+    await until(() => app.cards('grid').length === 2);
+    await edit();
+    await tick('宁', '小满');
+    await until(() => app.field('人数').value === '2');
+    await until(() => /宁 的分数和理由会保留/.test(app.doc.querySelector('dialog').textContent));
+    await tick('小满');
+    await app.type('人数', '7');
+    await tick('小满');
+    await app.click('保存');
+    await until(() => !app.doc.querySelector('dialog'));
+    assert.deepEqual(stored(), [[OWNER, THIRD], 7]);
+    await edit();
+    await tick('宁', '小满');
+    await until(() => ticked().startsWith('全员'));
+    await app.click('保存');
+    await until(() => !app.doc.querySelector('dialog'));
+    assert.deepEqual(stored(), [null, 7]);
+
+    // What was not touched here is not sent, so what somebody else chose meanwhile stays.
+    await edit();
+    put([OWNER, THIRD]);
+    await app.type('名称', '新名字');
+    await app.click('保存');
+    await until(() => !app.doc.querySelector('dialog'));
+    assert.deepEqual(stored()[0], [OWNER, THIRD]);
+
+    // Somebody has to be left who can open it, and whoever takes themselves out is asked first.
+    await edit();
+    await tick('安', '禾');
+    await app.click('保存');
+    await until(() => /至少选择一位/.test(app.doc.querySelector('dialog .error')?.textContent));
+    await tick('宁');
+    app.asked.refuse = true;
+    await app.click('保存');
+    await until(() => /移除后你就看不到这个对比了/.test(app.asked.at(-1)));
+    await until(() => !app.button('保存').disabled);
+    assert.deepEqual(stored()[0], [OWNER, THIRD]);
+    app.asked.refuse = false;
+    await app.click('保存');
+    await until(() => !app.doc.querySelector('dialog') && !app.shelf().includes('新名字'));
+    assert.deepEqual(stored()[0], [FRIEND]);
+    assert.ok(!app.notices().some((text) => /已被删除/.test(text)), 'they know');
+    const scores = 'SELECT COUNT(*) AS n FROM opinions JOIN candidates ON candidates.id = candidate_id WHERE comparison_id = ?';
+    assert.equal(world.db.prepare(scores).get(id).n, 3);
+    assert.deepEqual(app.errors, []);
+  });
+
+test('whoever is taken out meanwhile is told', async (t) => {
+  for (const [what, act, gone] of [
+    ['looking', async () => {}, true],
+    ['with the form of the comparison open', async (app) => { await app.click('编辑对比'); await app.type('名称', '改了'); }, true],
+    [
+      'with the form of a candidate open',
+      async (app) => {
+        await app.click('查看 甲 的详情');
+        await app.click('编辑 甲');
+        await app.type('备注', '靠窗');
+      },
+      true,
+    ],
+    ['choosing', async (app) => { await app.click('查看 甲 的详情'); await app.click('选定'); await app.ask(); }, true],
+    ['adding before it was told', async (app) => { await app.click('查看 甲 的详情'); await app.click('选定'); await app.ask(); }, false],
+    ['saving before it was told', async (app) => { await app.click('编辑对比'); await app.type('名称', '改了'); }, false],
+    ['scoring before it was told', async (app) => { await app.click('查看 甲 的详情'); await until(() => app.slider('甲')); }, false],
+  ]) {
+    const { app, id, world, put, refresh } = await together(t, null, { user: FRIEND });
+    await world.post(OWNER, 'save-comparison', { ...STAY, title: '另一个', criteria: [] });
+    refresh();
+    await until(() => app.shelf().includes('另一个'));
+    await act(app);
+    const before = JSON.stringify(world.db.prepare('SELECT * FROM opinions').all());
+    put([OWNER, THIRD]);
+    if (!gone) {
+      if (what.startsWith('saving')) await app.click('保存');
+      else if (what.startsWith('adding')) await app.click('加入并创建预订');
+      else app.drag('甲', [3]);
+      await until(() => app.notices().some((text) => /你已不在它的出行人里/.test(text)), what);
+    }
+    refresh();
+    await until(() => app.shelf().endsWith('[另一个]') && !app.doc.querySelector('dialog'), what);
+    await until(() => /“Two nights”已被删除，或者你已不在它的出行人里/.test(app.notices()[0]), what);
+    assert.ok(!app.shelf().includes('Two nights'), what);
+    assert.equal(world.db.prepare('SELECT title FROM comparisons WHERE id = ?').get(id).title, STAY.title, what);
+    assert.equal(JSON.stringify(world.db.prepare('SELECT * FROM opinions').all()), before, what);
+    const { n: noted } = world.db.prepare('SELECT COUNT(*) AS n FROM candidates WHERE notes IS NOT NULL').get();
+    assert.deepEqual([noted, world.trips[TRIP].places.length, app.errors], [0, 0, []], what);
+  }
+});
+
+test('the travelers are named in the notes of a booking and nowhere else', async (t) => {
+  for (const locale of ['zh', 'en'])
+    for (const [travelers, answer, filed] of [
+      [[OWNER, FRIEND], ['加入并创建预订', 'Add with booking']],
+      [[OWNER, FRIEND], ['只加地点', 'Place only']],
+      [[OWNER, FRIEND], ['添加地点', 'Add place'], true],
+      [null, ['加入并创建预订', 'Add with booking']],
+    ]) {
+      const { world, app, put, refresh } = await together(t, null, { locale });
+      const say = (zh, en) => (locale === 'zh' ? zh : en);
+      const dinner = { ...STAY, type: 'restaurant', title: '晚餐', criteria: [] };
+      const { id } = await withCandidate(world, dinner, { name: '小食堂', notes: '靠窗', lat: 43.06, lng: 141.35 });
+      world.db.prepare('UPDATE comparisons SET travelers = ? WHERE id = ?').run(travelers && JSON.stringify(travelers), id);
+      put([OWNER]);
+      refresh();
+      await until(() => app.shelf().includes('晚餐'));
+      await app.click('晚餐');
+      if (filed) {
+        await world.post(FRIEND, 'archive-comparison', { id });
+        refresh();
+      }
+      await app.click(say('查看 小食堂 的详情', 'View details of 小食堂'));
+      await app.click(filed ? say(...answer) : say('选定', 'Choose'));
+      const { textContent } = await app.ask();
+      const step = `${locale} ${answer[1]} ${travelers}`;
+      assert.equal(/旅行的所有成员都看得到|everyone in the trip can see it/.test(textContent), !!travelers, step);
+      assert.equal(/出行人的名字写进备注|named in its notes/.test(textContent), !!travelers && !filed, step);
+      if (!filed) await app.files(false, say('加入行程后，把这个对比归档', 'Then archive this comparison'));
+      await app.click(say(...answer), app.asks());
+      const { places, reservations } = await until(() => app.notices()[0]?.includes('小食堂') && world.trips[TRIP]);
+      const books = answer[1] === 'Add with booking';
+      assert.equal(places[0].notes, '靠窗', step);
+      const who = travelers ? say('出行人：安、宁\n', 'Travelers: 安, 宁\n') : '';
+      assert.deepEqual(reservations.map(({ notes }) => notes), books ? [`${who}靠窗`] : [], step);
+      assert.deepEqual(app.errors, []);
+    }
+});
+
+test('a candidate added by whoever is taken out is explained', async (t) => {
+  const { app, world, put } = await together(t, null, { user: FRIEND });
+  await app.click('查看 乙 的详情');
+  await until(() => app.cards('open') === '乙');
+  await app.click('选定');
+  await app.ask();
+  world.meanwhile = { before: /SET place_id = /, act: () => put([OWNER, THIRD]) };
+  await app.click('加入并创建预订');
+  await until(() => !app.doc.querySelector('dialog') && !app.shelf().includes('Two nights'));
+  await until(() => /^乙 已加入行程。“Two nights”已被删除，或者你已不在它的出行人里。$/.test(app.notices()[0]));
+  assert.deepEqual([world.trips[TRIP].accommodations.length, app.errors], [1, []]);
+});
+
+test('one that nobody can open any more is left to the owner', async (t) => {
+  const { app, stored, picker, tick } = await together(t, [77, GUEST]);
+  await until(() => app.cards('grid').length === 2);
+  assert.match(app.text(), /现在只有你能看到它/);
+  assert.ok(!/尚未完成打分|都已打分|0 人中/.test(app.text()));
+  await app.click('查看 甲 的详情');
+  await until(() => app.cards('open') === '甲');
+  assert.equal(app.slider('甲'), undefined);
+  await app.click('重新选择出行人');
+  await until(() => app.doc.activeElement === picker());
+  await tick('安');
+  await app.click('保存');
+  await until(() => !app.doc.querySelector('dialog') && !/现在只有你能看到它/.test(app.text()));
+  await until(() => app.slider('甲'));
+  assert.deepEqual([stored()[0], app.errors], [[OWNER, GUEST, 77], []]);
+});
+
+test('many people are a few and a number', async (t) => {
+  const { world, app, refresh } = await together(t, null);
+  const faces = () => app.doc.querySelector('.people')?.textContent;
+  await until(() => faces() === '安宁禾小');
+  for (const id of [11, 12, 13, 14]) {
+    world.users[id] = { id, username: `客${id}` };
+    world.trips[TRIP].members.push(id);
+  }
+  refresh();
+  await until(() => faces() === '安宁禾小+4');
+  app.doc.querySelector('.people').click();
+  await until(() => app.doc.querySelectorAll('.going li').length === 8);
+  assert.ok(!app.doc.querySelector('.going').textContent.includes('只有出行人'));
+
+  world.trips[TRIP].members = [OWNER];
+  const alone = await open(t, world, OWNER);
+  await until(() => alone.cards('grid').length === 2);
+  await alone.click('编辑对比');
+  await until(() => alone.field('人数'));
+  assert.ok(!alone.field('出行人') && !alone.text().includes('出行人'));
+  await alone.click('关闭');
+  await alone.click('搜索对比');
+  await until(() => alone.doc.querySelector('.spot input'));
+  assert.ok(!alone.doc.querySelector('.spot input').placeholder.includes('出行人'));
 });
 
 // Undo takes ⌘ on a Mac and Ctrl elsewhere, never the other one.
@@ -2015,7 +2763,7 @@ for (const [platform, mine, other, caps] of [
     // The hints name the keys that work, apart from their words.
     const keys = () =>
       [...app.doc.querySelectorAll('[aria-keyshortcuts]')].map((node) => `${node.dataset.tip} ${node.getAttribute('aria-keyshortcuts')}`);
-    for (const hint of ['编辑 e', '加入对比 ArrowUp', '打开归档 s', '快捷键与操作 ?', '下一个候选 ArrowRight']) assert.ok(keys().includes(hint), hint);
+    for (const hint of ['编辑 e', '加入对比 ArrowUp', '打开归档的候选 s', '快捷键与操作 ?', '下一个候选 ArrowRight']) assert.ok(keys().includes(hint), hint);
     await app.click('选择 甲', app.doc.querySelector('[data-shape=open]'));
     await until(() => keys().includes('移出对比 Space'));
     assert.equal(app.doc.querySelector('[title]'), null);
@@ -2023,7 +2771,47 @@ for (const [platform, mine, other, caps] of [
     await until(() => app.doc.querySelector('dialog')?.textContent.includes('快捷键'));
     const drawn = [...app.doc.querySelectorAll('dialog kbd')].map((node) => node.textContent);
     assert.deepEqual(drawn.filter((key) => caps.includes(key)), caps);
+    await app.click('关闭');
+    // The search has the key of `/`, also where that types something else; with Shift it is the one for help.
+    for (const [key, more, opens] of [
+      ['/', {}, '搜索对比'],
+      ['、', { code: 'Slash' }, '搜索对比'],
+      ['？', { code: 'Slash', shiftKey: true }, '快捷键'],
+    ]) {
+      await until(() => !app.doc.querySelector('dialog'));
+      app.press(key, { isComposing: true, ...more }, app.doc.body);
+      app.press(key, { ...more, metaKey: true }, app.doc.body);
+      assert.equal(app.doc.querySelector('dialog'), null);
+      app.press(key, more, app.doc.body);
+      const dialog = await until(() => app.doc.querySelector('dialog'), key);
+      assert.match(dialog.getAttribute('aria-label'), new RegExp(opens));
+      dialog.dispatchEvent(new app.window.Event('cancel', { cancelable: true }));
+    }
   });
+
+// Once a window closes, the focus is put back and something lies under the pointer, but nobody has asked for a hint.
+test('a hint shows where the pointer or the keyboard leads, not the program', async (t) => {
+  const { app } = await scored(t);
+  const button = app.button('快捷键与操作');
+  // A browser draws the ring again when a window gives the focus back, also after a pointer.
+  button.matches = () => true;
+  const send = (target, type, more) => target.dispatchEvent(Object.assign(new app.window.Event(type, { bubbles: true }), more));
+  const mouse = { pointerType: 'mouse' };
+  for (const [what, act, shown] of [
+    ['a key', () => (send(app.doc.body, 'keydown', { key: 'Tab' }), button.focus()), true],
+    ['the focus after a pointer', () => (send(app.doc.body, 'pointerdown', mouse), button.focus()), false],
+    ['a key pressed before the focus came into the frame', () => (button.focus(), send(button, 'keyup', { key: 'Tab' })), true],
+    ['what appears under the pointer', () => send(button, 'pointerover', mouse), false],
+    ['a pointer', () => send(button, 'pointermove', mouse), true],
+  ]) {
+    app.doc.activeElement.blur();
+    send(app.doc.body, 'pointermove', mouse);
+    send(app.doc.body, 'pointerdown', mouse);
+    act();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(!!app.doc.querySelector('.tip'), shown, what);
+  }
+});
 
 // Each kind of answer has a control of its own, and a phone other ones than a computer.
 for (const formFactor of ['desktop', 'phone'])
@@ -2061,7 +2849,8 @@ for (const formFactor of ['desktop', 'phone'])
     app.field('评分来源').dispatchEvent(new app.window.MouseEvent('click', { bubbles: true }));
     // What this comparison has named before comes first, then the few that are likely; typing searches them all.
     await until(() => options().length);
-    const heads = [...app.doc.querySelectorAll('[role=group]')].map((node) => node.getAttribute('aria-label')).filter((head) => /对比|平台/.test(head));
+    const groups = [...app.doc.querySelectorAll('[role=group]')].map((node) => node.getAttribute('aria-label'));
+    const heads = groups.filter((head) => /对比用过|平台/.test(head));
     assert.deepEqual([options()[0], heads], ['Jalan', ['这个对比用过', '当地平台', '跨国平台']]);
     const seek = (text) => app.type(phone ? '搜索' : '评分来源', text);
     for (const [text, expected] of [['食べ', 'Tabelog'], ['大众', '大众点评'], ['yanolja', 'NOL'], ['缤客', 'Booking.com']]) {
@@ -2124,10 +2913,10 @@ for (const formFactor of ['desktop', 'phone'])
       await until(() => app.field('入住时间').value === '12:00');
       await app.type('入住时间', '1530');
       // What cannot be read is said, and nothing is saved around it.
-      await app.type('退房时间', 'noon');
+      await app.type('退房截止', 'noon');
       await app.click('添加');
-      await until(() => app.notices()[0]?.includes('无法识别“退房时间”中的时间'));
-      await app.type('退房时间', '');
+      await until(() => app.notices()[0]?.includes('无法识别“退房截止”中的时间'));
+      await app.type('退房截止', '');
     }
     // What is wrong is said beside the field it is about, not below all that share its line.
     for (const [name, bad, said] of [
@@ -2141,7 +2930,7 @@ for (const formFactor of ['desktop', 'phone'])
       await app.click('添加');
       const cell = await until(() => app.doc.querySelector('dialog .error')?.parentElement);
       assert.deepEqual([cell.querySelector('.error').textContent, cell.contains(app.field(name))], [said, true], name);
-      assert.equal(['币种', '评分来源', '经度'].some((other) => cell.contains(app.field(other))), false, name);
+      assert.equal(['币种', '价格来源', '评分来源', '经度'].some((other) => cell.contains(app.field(other))), false, name);
       await app.type(name, kept);
     }
     // What is wrong with a price is marked where it is.
@@ -2224,7 +3013,7 @@ test('a comparison is changed in one window', async (t) => {
   assert.equal(app.option('评分'), undefined, 'the one that is there is not offered');
   app.option('分类').click();
   await until(() => names().endsWith(',分类'));
-  for (const [typed, last] of [[' ', '分类'], ['评分', '分类'], ['Opening hours', '营业时间'], ['座位', '座位']]) {
+  for (const [typed, last] of [[' ', '分类'], ['评分', '分类'], ['Payment', '支付方法'], ['座位', '座位']]) {
     await app.type('添加比较项', typed);
     await until(() => app.field('添加比较项').value === typed);
     app.compose(app.field('添加比较项'));
@@ -2232,7 +3021,7 @@ test('a comparison is changed in one window', async (t) => {
     enter('添加比较项');
     await until(() => names().endsWith(`,${last}`), typed);
   }
-  await app.click('删除“营业时间”');
+  await app.click('删除“支付方法”');
   // Without a field to type in, Space takes what is marked, as Enter does.
   app.field('“座位”的类型').click();
   await until(() => app.option('choice'));
@@ -2527,7 +3316,7 @@ test('maps and websites open through TREK', async (t) => {
 });
 
 // From the first click to the trip, for every type alike.
-for (const { id: type, name, stay, asks, criteria, top } of BOOKING_TYPES)
+for (const { id: type, name, stay, asks, criteria, top, hours } of BOOKING_TYPES)
   test(`a ${type} goes from the picker into the trip`, async (t) => {
     const world = await setup(t);
     const trip = world.trips[TRIP];
@@ -2552,13 +3341,18 @@ for (const { id: type, name, stay, asks, criteria, top } of BOOKING_TYPES)
     await app.click('新建');
     await app.click('添加候选');
     await app.type('名称', 'B');
-    await app.type(stay ? '入住时间' : '开始时间', '15:00');
+    await app.type('电话', '011-000-0000');
+    await app.type('邮箱', 'b@example.com');
+    // Beside opening hours the time of the booking says that it is one.
+    const [day, start] = hours ? [`${hours.booked[0]}日期`, `${hours.booked[0]}时间`] : ['日期', '开始时间'];
+    assert.equal(!!app.button('添加营业时间'), !!hours);
+    await app.type(stay ? '入住时间' : start, '15:00');
     if (!stay) {
-      await app.type('日期', '2027-04-09');
+      await app.type(day, '2027-04-09');
       await app.type('结束时间', '14:00');
       await app.click('添加');
-      await until(() => app.field('日期').getAttribute('aria-invalid') === 'true');
-      await app.type('日期', '');
+      await until(() => app.field(day).getAttribute('aria-invalid') === 'true');
+      await app.type(day, '');
       await app.click('添加');
       await until(() => app.field('结束时间').closest('[data-part=times]').textContent.includes('须晚于开始时间'));
       // An end without a start of its own is held against the date of the comparison.
@@ -2571,7 +3365,7 @@ for (const { id: type, name, stay, asks, criteria, top } of BOOKING_TYPES)
     }
     await app.click('添加');
     await app.click('查看 B 的详情');
-    const time = stay ? '入住 15:00' : '15:00 – 17:00';
+    const time = stay ? '入住 15:00' : `${hours ? `${hours.booked[0]} ` : ''}15:00 – 17:00`;
     await until(() => app.doc.querySelector('.card[data-shape=open] .rows').textContent.includes(time));
     assert.ok(app.text().includes(`10 ${top[0]}`));
     const { comparison } = await world.get(OWNER, 'state');
@@ -2581,33 +3375,143 @@ for (const { id: type, name, stay, asks, criteria, top } of BOOKING_TYPES)
     );
 
     await app.click('选定');
-    // The admin renamed one of these, and deleted others.
-    const usual = { hotel: '1', restaurant: '2', event: '6', tour: '6', parking: '11', other: '' }[type];
-    await until(() => app.field(stay ? '入住' : '安排在哪一天')?.value === '102');
-    assert.equal(app.field('地点分类').value, usual);
-    assert.equal(app.button('只加地点')?.getAttribute('aria-pressed'), stay ? undefined : 'true');
-    if (!stay) await app.click('地点和预订');
-    await app.type('地点分类', '2');
-    await app.click('加入行程');
+    await app.ask();
+    assert.deepEqual(
+      [...app.asks().querySelectorAll('footer button')].map((one) => one.textContent),
+      ['取消', '只加地点', '加入并创建预订'],
+    );
+    assert.match(app.asks().textContent, /没有已关联的地点，将添加新的地点。是否也需要 Cairn 为您创建预订？/);
+    assert.ok(!app.asks().querySelector('[role=combobox]'), 'the day is known');
+    // The admin renamed one of these categories, and deleted others.
+    const usual = { hotel: 1, restaurant: 2, event: 6, tour: 6, parking: 11, other: null }[type];
+    await app.add('加入并创建预订', false);
     await until(() => app.notices().includes('B 已加入行程'));
     assert.deepEqual(
-      [trip.places[0].category_id, trip.accommodations.length, trip.reservations.map((one) => one.type)],
-      [2, stay ? 1 : 0, stay ? [] : [type]],
+      [
+        ...[trip.places[0].phone, trip.places[0].email, trip.places[0].category_id],
+        ...[trip.accommodations.length, trip.reservations.map((one) => one.type)],
+      ],
+      ['011-000-0000', 'b@example.com', usual, stay ? 1 : 0, stay ? [] : [type]],
     );
     // What is taken out of the trip can be added again. Anything else there about this place is left alone, and said.
     if (!stay) {
       trip.reservations.length = 0;
       app.event('reservation:deleted');
+      await app.click('查看 B 的详情');
       await until(() => app.button('继续加入'));
       trip.days[3].assignments.push({ id: 900, place_id: trip.places[0].id, notes: '午饭' });
       await app.click('继续加入');
-      await until(() => app.field('安排在哪一天')?.value === '102');
-      await app.click('继续加入', app.doc.querySelector('dialog'));
-      await until(() => app.notices()[0]?.includes('行程里另有这个地点的安排'));
+      await app.add('加入并创建预订');
+      // There is something to look at first, so it is not archived although that was asked for.
+      await until(() => /行程里另有这个地点的安排.*先不归档/.test(app.notices()[0]));
       assert.equal(trip.days[3].assignments.length, 1);
     }
     assert.deepEqual(app.errors, []);
   });
+
+// Filled in as in TREK, with lunch and dinner apart where that is wanted.
+for (const formFactor of ['desktop', 'phone'])
+  test(`the opening hours of a restaurant are filled in and shown on a ${formFactor}`, async (t) => {
+    const world = await setup(t);
+    const criteria = [
+      { label: 'Price', type: 'money', basis: 'person' },
+      { label: 'Dishes', type: 'text' },
+      { label: 'More', type: 'text' },
+    ];
+    const long = 'x'.repeat(980);
+    const { candidateId, read } = await withCandidate(world, { title: 'A', type: 'restaurant', criteria }, { notes: `Mine ${long}` });
+    const [, dishes, more] = (await read()).criteria;
+    await world.post(OWNER, 'save-candidate', { id: candidateId, values: { [dishes.id]: long, [more.id]: 'Tea' } });
+    const app = await open(t, world, OWNER, { formFactor });
+    const edit = async () => {
+      if (!app.button('编辑 山见旅馆')) await app.click('查看 山见旅馆 的详情');
+      await app.click('编辑 山见旅馆');
+      await until(() => app.doc.querySelector('dialog'));
+    };
+    const save = async () => {
+      await app.click('保存');
+      await until(() => !app.doc.querySelector('dialog'));
+    };
+    const at = (day, part) => app.field(`${day} ${part}`)?.value;
+    const turn = (day, what) => app.click(`${day}：${what}`);
+    const split = '分午餐和晚餐';
+    const meals = ['午餐 开始', '午餐 结束', '晚餐 开始', '晚餐 结束'];
+    const times = (day) => meals.map((part) => at(day, part)).join();
+    await edit();
+    const source = [!!app.field('价格来源'), app.doc.querySelector('.fold')];
+    assert.deepEqual(source, [true, null], 'the source of a price per person is all there is');
+    assert.equal(app.doc.querySelector('.week'), null);
+    await app.click('添加营业时间');
+    await until(() => app.doc.querySelectorAll('.day').length === 7);
+    await app.type('星期一 开门', '11:00');
+    await app.type('星期一 关门', '22:00');
+    await turn('星期一', split);
+    await until(() => times('星期一') === '11:00,,,22:00', 'only the break is left to fill in');
+    await app.type('星期一 午餐 结束', '14:00');
+    await app.type('星期一 晚餐 开始', '17:00');
+    // No switch loses what was typed, and one turned on takes the place of another.
+    for (const [what, back] of [['休息', '休息'], ['24 小时营业', '24 小时营业'], ['休息', split], ['24 小时营业', split]]) {
+      await turn('星期一', what);
+      await until(() => app.button(`星期一：${what}`).getAttribute('aria-checked') === 'true');
+      assert.equal(at('星期一', '午餐 开始'), undefined, what);
+      await turn('星期一', back);
+      await until(() => times('星期一') === '11:00,14:00,17:00,22:00', `${what}, then ${back}`);
+    }
+    await turn('星期一', split);
+    await until(() => at('星期一', '开门') === '11:00' && at('星期一', '关门') === '22:00');
+    await turn('星期一', split);
+    await until(() => times('星期一') === '11:00,14:00,17:00,22:00');
+    await app.click('将星期一的时间用于每一天');
+    await until(() => times('星期六') === '11:00,14:00,17:00,22:00');
+    await turn('星期日', '休息');
+    await app.type('星期二 晚餐 开始', '13:00');
+    await app.click('保存');
+    const wrong = await until(() => app.doc.querySelector('.day .error'));
+    assert.equal(wrong.textContent, '晚餐须在午餐结束后开始');
+    assert.ok(wrong.parentElement.contains(app.field('星期二 晚餐 开始')) && app.field('星期二 晚餐 开始').getAttribute('aria-invalid') === 'true');
+    assert.equal(app.field('星期二 午餐 结束').getAttribute('aria-invalid'), 'false');
+    await app.type('星期二 晚餐 开始', '17:00');
+    await save();
+    const served = { closed: false, lunch: { open: '11:00', close: '14:00' }, dinner: { open: '17:00', close: '22:00' } };
+    const opening_hours = [...Array(6).fill(served), { closed: true }];
+    assert.deepEqual(app.posted.at(-1), { trip: String(TRIP), id: candidateId, opening_hours, values: {} }, 'nothing else is sent');
+    assert.deepEqual((await read()).candidates[0].opening_hours, opening_hours);
+    const shown = (root) => root.querySelector('.hours')?.textContent.replace(/\s+/g, ' ').trim();
+    await until(() => shown(app.doc) === '周一至周六 午餐 11:00 – 14:00 晚餐 17:00 – 22:00 周日 休息', shown(app.doc));
+
+    // The notes for the trip have it in a line. What does not fit is left out, and never what was noted here.
+    await app.click('选定');
+    await app.add('只加地点', false);
+    const { notes } = await until(() => world.trips[TRIP].places[0]);
+    assert.deepEqual(notes.split('\n'), ['营业时间：周一至周六 午餐 11:00 – 14:00，晚餐 17:00 – 22:00；周日休息', 'More：Tea', `Mine ${long}`]);
+    await until(() => !app.doc.querySelector('dialog'));
+
+    await edit();
+    assert.equal(times('星期一'), '11:00,14:00,17:00,22:00');
+    await app.click('移除营业时间');
+    await until(() => app.button('添加营业时间'));
+    await save();
+    assert.deepEqual(app.posted.at(-1), { trip: String(TRIP), id: candidateId, opening_hours: null, values: {} });
+    assert.deepEqual(app.errors, []);
+  });
+
+test('hours read as people say them', () => {
+  const span = (open, close) => ({ closed: false, ...(open && { open }), ...(close && { close }) });
+  const week = (...days) => Array.from({ length: 7 }, (_, at) => days[at] ?? days.at(-1));
+  const [x, day] = [{ closed: true }, span('09:00', '17:00')];
+  for (const [days, zh, en] of [
+    [week(day), '每天 09:00 – 17:00', 'Every day 09:00 – 17:00'],
+    [week(span('00:00', '23:59')), '每天 24 小时营业', 'Every day Open 24 hours'],
+    [week(x, day, day, day, day, span('18:00', '01:00')), '周一休息；周二至周五 09:00 – 17:00；周六、周日 18:00 – 01:00', 'Mon Closed; Tue–Fri 09:00 – 17:00; Sat, Sun 18:00 – 01:00'],
+    [week(span('09:00'), span(null, '17:00'), day, day, day, day, span()), '周一 09:00 – …；周二 … – 17:00；周三至周六 09:00 – 17:00；周日 –', 'Mon 09:00 – …; Tue … – 17:00; Wed–Sat 09:00 – 17:00; Sun –'],
+    [week({ closed: false, dinner: { open: '17:00' } }), '每天 晚餐 17:00 – …', 'Every day Dinner 17:00 – …'],
+  ])
+    for (const [locale, text] of Object.entries({ zh, en })) {
+      logic.setLocale(locale);
+      assert.equal(logic.hoursText(days), text);
+    }
+  logic.setLocale('zh');
+});
 
 test('every type starts from criteria the server takes, which read in either language', async (t) => {
   const world = await setup(t);
@@ -2640,6 +3544,9 @@ test('every type starts from criteria the server takes, which read in either lan
     [{ label: 'Parking', type: 'bool', options: [] }, '停车'],
     [choice('Lunch or dinner', 'Lunch', 'Either'), '午餐或晚餐,午餐,都可以'],
     [choice('Meals', 'None', 'Brunch'), '餐食,不含,Brunch'],
+    // What an earlier version offered under the same name.
+    [{ label: 'Payment', type: 'tags', options: ['Cash', 'QR payment', 'Bank card'] }, '支付方法,现金,扫码支付,银行卡'],
+    [{ label: 'Opening hours', type: 'text', options: [] }, '营业时间'],
     [choice('Food', 'None', 'Breakfast'), 'Food,不含,早餐'],
     [choice('Stairs', 'None', 'Many'), 'Stairs,None,Many'],
   ])
@@ -2709,7 +3616,7 @@ test('a place is searched for when asked to, and chosen by hand', async (t) => {
   const world = await setup(t);
   await withCandidate(world);
   const { route } = world;
-  const place = (name, more) => ({ name, local: '', address: '', lat: 43.1, lng: 141.4, source: 'trek', ...more });
+  const place = (name, more) => ({ name, local: '', address: '', lat: 43.1, lng: 141.4, phone: '', email: '', source: 'trek', ...more });
   let reply = { places: [place('河边塔', { address: '云杉县 1-2' }), place('山上塔', { lat: 43.2, source: 'osm' })], naver: false };
   const asked = [];
   world.route = async (user, method, path, input) => {
@@ -2759,6 +3666,115 @@ test('a place is searched for when asked to, and chosen by hand', async (t) => {
     await until(() => text.test(app.doc.querySelectorAll('.outcome')[0].textContent), error);
   }
   assert.deepEqual([filled(), app.errors], [['山上塔', '我写的地址', '43.2', '141.4'], []]);
+  // The number and the address of a place go in with it and out with it, unless somebody wrote their own.
+  const contact = () => ['电话', '邮箱'].map((name) => app.field(name).value);
+  const pick = async (more) => {
+    reply = { places: [place('塔', more)], naver: false };
+    await app.type('搜索地点', '塔');
+    await app.click('搜索');
+    await until(() => app.doc.querySelector('.found button'));
+    app.doc.querySelector('.found button').click();
+    await until(() => !app.doc.querySelector('.found'));
+  };
+  await pick({ phone: '1-000-000', email: 'one@example.com' });
+  assert.deepEqual(contact(), ['1-000-000', 'one@example.com']);
+  await pick({ phone: '2-000-000' });
+  assert.deepEqual(contact(), ['2-000-000', '']);
+  await app.type('电话', '3-000-000');
+  await pick({ phone: '4-000-000', email: 'four@example.com' });
+  assert.deepEqual(contact(), ['3-000-000', 'four@example.com']);
+  assert.match(app.doc.querySelector('.outcome').textContent, /保留了原来的电话/);
+  await app.click('改用“4-000-000”');
+  await until(() => contact()[0] === '4-000-000' && !app.button('改用“4-000-000”'));
+  // What TREK would not take is said beside the field, and nothing is saved.
+  const saved = world.db.prepare('SELECT COUNT(*) AS count FROM candidates');
+  for (const [name, bad, said] of [['邮箱', 'four@example', /name@example.com/], ['电话', '1'.repeat(51), /最多 50/]]) {
+    const { count } = saved.get();
+    const good = app.field(name).value;
+    await app.type(name, bad);
+    await app.click('添加');
+    const field = () => app.field(name);
+    await until(() => said.test(field().closest('.field').textContent) && field().getAttribute('aria-invalid') === 'true', name);
+    assert.equal(saved.get().count, count);
+    await app.type(name, good);
+  }
+  await app.click('添加');
+  await until(() => !app.doc.querySelector('dialog'));
+});
+
+test('a place the trip already has can be linked', async (t) => {
+  const world = await setup(t);
+  const trip = world.trips[TRIP];
+  const spot = { lat: 43.06, lng: 141.35 };
+  const own = { ...spot, phone: '011-000-0000', email: 'inn@example.com', check_in: '15:00' };
+  const { candidateId } = await withCandidate(world, STAY, own);
+  const place = (id, more) => ({ id, trip_id: TRIP, name: '山见旅馆', address: null, ...spot, ...more });
+  const full = { address: 'X', website: 'https://x.example/', phone: '1', email: 'x@example.com', notes: 'Mine', category_id: 1 };
+  trip.places = [place(7), place(8, { name: '山见旅馆（本店）', ...full })];
+  const app = await open(t, world, OWNER);
+  const dialog = () => app.doc.querySelector('dialog');
+  // Each place that is offered, as it reads, and the button that links it.
+  const offers = () => [...dialog().querySelectorAll('.linkable li')].map((node) => node.textContent);
+  const link = async (at, does) => {
+    dialog().querySelectorAll('.linkable button')[at].click();
+    await until(() => offers()[at].endsWith(does));
+  };
+  const choose = async () => {
+    await app.click('选定');
+    await until(() => dialog()?.querySelector('.linkable'));
+  };
+  // Goes on to the question, reads it, and comes back.
+  const told = async () => {
+    const { textContent } = await app.ask();
+    await app.click('取消', app.asks());
+    await until(() => !app.asks());
+    return textContent;
+  };
+  await app.click('查看 山见旅馆 的详情');
+  await choose();
+  assert.deepEqual(offers(), ['山见旅馆位置相同已关联', '山见旅馆（本店）X · 位置相同关联']);
+  assert.match(await told(), /已关联“山见旅馆”，将更新信息至该地点。只补上空着的内容，已有的不会改动。.*只更新地点加入并创建预订/);
+  // Taken off, then another one: never two at once.
+  await link(0, '关联');
+  await until(() => !dialog().querySelector('.linkable [aria-pressed=true]'));
+  assert.match(await told(), /没有已关联的地点，将添加新的地点。.*只加地点加入并创建预订/);
+  await link(0, '已关联');
+  await link(1, '已关联');
+  assert.deepEqual(offers().map((text) => text.endsWith('已关联')), [false, true]);
+  // Somebody deletes it before it is used: that is said, and what is still there can be chosen.
+  trip.places.pop();
+  await app.add('加入并创建预订');
+  await until(() => dialog().textContent.includes('关联的地点已不在行程里，请重新确认。') && offers().length === 1 && !app.asks());
+  assert.deepEqual([trip.places.length, trip.accommodations.length, offers()], [1, 0, ['山见旅馆位置相同已关联']]);
+  await app.add('加入并创建预订', false);
+  await until(() => app.notices()[0] === '山见旅馆 已加入行程');
+  assert.deepEqual([trip.places.length, trip.places[0].phone, trip.accommodations[0].place_id], [1, '011-000-0000', 7]);
+  // Once more without a link: a new place is added, and the one that was there stays.
+  trip.accommodations.length = 0;
+  app.event('accommodation:deleted');
+  await app.click('查看 山见旅馆 的详情');
+  await app.click('继续加入');
+  await until(() => dialog()?.querySelector('.linkable'));
+  assert.match(offers()[0], /已关联$/);
+  await link(0, '关联');
+  await app.add('加入并创建预订', false);
+  await until(() => !dialog());
+  assert.deepEqual([trip.places.map(({ id }) => id), trip.accommodations[0].place_id, app.errors], [[7, 8], 8, []]);
+  // Then the first is used after all, and the stay goes along. What was made for nothing is said.
+  world.fault = null;
+  assert.equal(world.db.prepare('UPDATE trip_writes SET done_at = NULL WHERE candidate_id = ?').run(candidateId).changes, 1);
+  app.event('place:updated');
+  await app.click('查看 山见旅馆 的详情');
+  await app.click('继续加入');
+  await until(() => dialog()?.querySelector('.linkable'));
+  await app.click('继续加入', dialog());
+  await until(() => /会继续用上次新建的“山见旅馆”，不会再新建一个。/.test(app.asks()?.textContent));
+  await app.click('取消', app.asks());
+  await until(() => !app.asks());
+  await link(0, '已关联');
+  await app.add('加入并创建预订');
+  await until(() => app.notices().some((text) => text.includes('上次新建的地点“山见旅馆”还在行程里')));
+  assert.deepEqual(trip.accommodations.map(({ place_id }) => place_id), [7]);
 });
 
 test('what is short shares a line, whoever made it up', () => {
@@ -2827,7 +3843,8 @@ test('a line is made of neighbours, whatever is moved', () => {
 });
 
 test('the sources that are likely come first, and fit', () => {
-  const { offered, regionOf, sourceKey } = logic;
+  const { matching, offered, regionOf, searchable, sourceKey } = logic;
+  logic.setLocale('zh');
   const own = { lat: null, lng: null, words: '' };
   const [tokyo, beijing] = [{ lat: 35.68, lng: 139.77 }, { lat: 39.91, lng: 116.4 }];
   // Landmarks on both sides of what the outlines tell apart.
@@ -2836,13 +3853,16 @@ test('the sources that are likely come first, and fit', () => {
     ['Tsushima', 34.2, 129.29, 'JP'], ['Seoul', 37.57, 126.98, 'KR'], ['Busan', 35.18, 129.08, 'KR'], ['Jeju', 33.5, 126.53, 'KR'],
     ['Beijing', 39.91, 116.4, 'CN'], ['Shanghai', 31.23, 121.47, 'CN'], ['Shenzhen', 22.54, 114.06, 'CN'], ['Sanya', 18.25, 109.51, 'CN'], ['Lhasa', 29.65, 91.12, 'CN'], ['Kashgar', 39.47, 75.99, 'CN'],
     ['Dandong', 40.13, 124.38, 'CN'], ['Yanji', 42.89, 129.51, 'CN'], ['Kunming', 25.04, 102.71, 'CN'], ['Lijiang', 26.87, 100.23, 'CN'], ['Urumqi', 43.83, 87.62, 'CN'], ['Hekou', 22.53, 103.96, 'CN'],
-    ['Sheung Shui, Hong Kong, China', 22.5, 114.13], ['Macao, China', 22.19, 113.54], ['Kinmen, China', 24.43, 118.32], ['Lao Cai', 22.48, 103.97],
-    ['Hong Kong, China', 22.28, 114.16], ['Taipei, Taiwan, China', 25.03, 121.56], ['Hanoi', 21.03, 105.85], ['Kathmandu', 27.71, 85.32], ['Ulaanbaatar', 47.92, 106.92], ['Vladivostok', 43.12, 131.89], ['Paris', 48.86, 2.35],
+    ['Xiamen', 24.48, 118.09, 'CN'], ['Quanzhou', 24.87, 118.68, 'CN'], ['Fuzhou', 26.07, 119.3, 'CN'], ['Zhuhai', 22.27, 113.57, 'CN'], ['Yonaguni', 24.45, 123, 'JP'],
+    ['Hong Kong, China', 22.28, 114.16, 'CN-HK'], ['Sheung Shui, Hong Kong, China', 22.5, 114.13, 'CN-HK'], ['Tai O, Hong Kong, China', 22.25, 113.86, 'CN-HK'], ['Taipei, Taiwan, China', 25.03, 121.56, 'CN-TW'], ['Kaohsiung, Taiwan, China', 22.62, 120.3, 'CN-TW'], ['Hualien, Taiwan, China', 23.99, 121.6, 'CN-TW'], ['Penghu, Taiwan, China', 23.57, 119.57, 'CN-TW'], ['Kinmen, China', 24.43, 118.32, 'CN-TW'],
+    ['Macao, China', 22.19, 113.54], ['Lao Cai', 22.48, 103.97], ['Manila', 14.6, 120.98], ['Hanoi', 21.03, 105.85], ['Kathmandu', 27.71, 85.32], ['Ulaanbaatar', 47.92, 106.92], ['Vladivostok', 43.12, 131.89], ['Paris', 48.86, 2.35],
   ])
     assert.equal(regionOf({ lat, lng, words: '' }, [], 'JPY'), region, what);
   for (const [point, others, currency, region] of [
     [own, [], 'JPY', 'JP'],
     [own, [], 'EUR', undefined],
+    [own, [], 'TWD', undefined],
+    [own, [], 'HKD', undefined],
     [own, [own, beijing], 'JPY', 'CN'],
     [{ ...own, words: 'ほてる' }, [beijing], 'CNY', 'JP'],
     [{ ...own, words: '호텔' }, [beijing], 'CNY', 'KR'],
@@ -2850,18 +3870,43 @@ test('the sources that are likely come first, and fit', () => {
   ])
     assert.equal(regionOf(point, others, currency), region);
 
-  const read = (from) => offered({ link: null, used: [], type: 'hotel', ...from }).reduce((all, { id, head }) => ({ ...all, [head]: [...(all[head] ?? []), id] }), {});
+  const asked = (from) => ({ link: null, used: [], type: 'hotel', ...from });
+  const read = (from) => offered(asked(from)).reduce((all, { id, head }) => ({ ...all, [head]: [...(all[head] ?? []), id] }), {});
   const [link, before, local, abroad] = ['来自链接', '这个对比用过', '当地平台', '跨国平台'];
+  const [stays, meals] = [['Booking.com', 'Agoda', 'Trip.com', 'Google 地图', 'Tripadvisor', 'Airbnb', 'Klook', 'Expedia', 'Hotels.com', 'Vrbo'], ['Google 地图', 'Tripadvisor', 'OpenTable', 'TheFork']];
   for (const [from, expected] of [
-    [{ region: 'CN' }, { [local]: ['携程旅行', '美团', '大众点评', '飞猪旅行'], [abroad]: ['Booking.com', 'Agoda', 'Trip.com', 'Google 地图'] }],
+    [{}, { [abroad]: stays }],
+    [{ region: 'JP' }, { [local]: ['Jalan', '乐天旅游', '一休.com', 'Yahoo!トラベル', 'JTB'], [abroad]: stays.slice(0, 5) }],
+    [{ region: 'KR' }, { [local]: ['NAVER', 'NOL', '여기어때', 'MyRealTrip'], [abroad]: stays.slice(0, 6) }],
+    [{ region: 'CN' }, { [local]: ['携程旅行', '美团', '大众点评', '飞猪旅行', '去哪儿旅行'], [abroad]: stays.slice(0, 5) }],
+    [{ region: 'CN-TW' }, { [local]: ['易遊網', '雄獅旅遊', 'AsiaYo'], [abroad]: stays.slice(0, 7) }],
+    [{ region: 'CN-HK' }, { [local]: ['永安旅遊'], [abroad]: stays.slice(0, 9) }],
     [{ type: 'parking' }, { [abroad]: ['Google 地图'] }],
-    [{ type: 'restaurant', region: 'JP' }, { [local]: ['一休.com', 'Tabelog'], [abroad]: ['Google 地图', 'Tripadvisor'] }],
+    [{ type: 'event' }, { [abroad]: ['Booking.com', 'Agoda', 'Trip.com', 'Google 地图', 'Tripadvisor', 'Airbnb', 'GetYourGuide', 'Klook', 'Viator', 'KKday'] }],
+    [{ type: 'restaurant' }, { [abroad]: meals }],
+    [{ type: 'restaurant', region: 'JP' }, { [local]: ['Tabelog', '一休.com', 'Hot Pepper', '楽天ぐるなび', 'TableCheck'], [abroad]: meals }],
+    [{ type: 'restaurant', region: 'KR' }, { [local]: ['NAVER', 'CatchTable', 'Tabling', 'DiningCode'], [abroad]: meals }],
+    [{ type: 'restaurant', region: 'CN' }, { [local]: ['美团', '大众点评', '高德地图'], [abroad]: meals }],
+    [{ type: 'restaurant', region: 'CN-TW' }, { [local]: ['EZTABLE', 'inline', '愛食記'], [abroad]: meals }],
+    [{ type: 'restaurant', region: 'CN-HK' }, { [local]: ['OpenRice'], [abroad]: meals }],
     // Each once, however it was written; what the link and people say is there whatever the type.
-    [{ type: 'restaurant', region: 'CN', link: 'https://www.agoda.com/a', used: ['agoda', '朋友', 'Dianping'] }, { [link]: ['Agoda'], [before]: ['朋友', 'Dianping'], [local]: ['美团', '高德地图'], [abroad]: ['Google 地图', 'Tripadvisor'] }],
-    [{ region: 'JP', link: 'https://example.com/a', used: ['a', 'b', 'c', 'd', 'e', 'f'] }, { [link]: ['example.com'], [before]: ['a', 'b', 'c', 'd'], [local]: ['Jalan', '乐天旅游'], [abroad]: ['Booking.com'] }],
+    [{ type: 'restaurant', region: 'CN', link: 'https://www.agoda.com/a', used: ['agoda', '朋友', 'Dianping'] }, { [link]: ['Agoda'], [before]: ['朋友', 'Dianping'], [local]: ['美团', '高德地图'], [abroad]: meals }],
+    [{ region: 'JP', link: 'https://example.com/a', used: ['a', 'b', 'c', 'd', 'e', 'f'] }, { [link]: ['example.com'], [before]: ['a', 'b', 'c', 'd', 'e'], [local]: ['Jalan', '乐天旅游'], [abroad]: ['Booking.com', 'Agoda'] }],
   ])
     assert.deepEqual(read(from), expected);
-  assert.deepEqual(['楽天トラベル', '携程', 'jalan.net', ' My blog '].map(sourceKey), ['rakuten-travel', 'ctrip', 'jalan', 'my blog']);
+
+  // Typing goes through all of them, whatever the type and the region, and lists what fits first.
+  const all = searchable(asked({ type: 'restaurant', region: 'JP', used: ['朋友'] }));
+  assert.deepEqual([all.length, all.slice(0, 2).map(({ id }) => id), all.at(-1).id], [PLATFORMS.length + 1, ['Tabelog', '一休.com'], '朋友']);
+  for (const [typed, ...found] of [
+    ['stayz', 'Vrbo'], ['dish cult', 'ResDiary'], ['dish reservation', 'DISH Reservation'], ['ぐるなび', '楽天ぐるなび'], ['gurunavi', '楽天ぐるなび'], ['楽天', '楽天ぐるなび', '乐天旅游'],
+    ['rakuten travel', '乐天旅游'], ['yahoo', 'Yahoo!トラベル', 'PayPayグルメ'], ['캐치', 'CatchTable'], ['易游', '易遊網'], ['開飯', 'OpenRice'], ['tock', 'Resy'], ['zomato', 'District'], ['decolar', 'Despegar'], ['วงใน', 'Wongnai'], ['рестоклуб', 'Restoclub'], ['المسافر', 'Almosafer'], ['米其林', '米其林指南'],
+  ])
+    assert.deepEqual(matching(all, typed).map(({ id }) => id), found, typed);
+  assert.deepEqual(
+    ['楽天トラベル', '携程', 'jalan.net', 'zh.airbnb.com', 'opentable.jp', 'hotpepper.jp', 'google.com', ' My blog '].map(sourceKey),
+    ['rakuten-travel', 'ctrip', 'jalan', 'airbnb', 'opentable', 'hotpepper', 'google.com', 'my blog'],
+  );
 });
 
 test('what was typed is told apart from what can be saved', () => {
@@ -2928,20 +3973,31 @@ test('a price reads as a total or per person', async (t) => {
   for (const [name, more] of Object.entries({ 甲: {}, 乙: { guests: null } }))
     await world.post(OWNER, 'save-candidate', { comparison_id: id, id: ids[name], values: { [criteria[0].id]: { ...PRICE, ...more } } });
   const app = await open(t, world, OWNER);
-  const cost = (name) => [...app.doc.querySelectorAll('.card')].find((node) => node.querySelector('strong').textContent === name)?.querySelector('.cost').textContent ?? '';
+  const card = (name) => [...app.doc.querySelectorAll('.card')].find((node) => node.querySelector('strong').textContent === name);
+  const cost = (name, part = '.cost') => card(name)?.querySelector(part)?.textContent ?? '';
   await until(() => cost('甲').includes('54,400'));
   await app.click('人均');
   await until(() => /27,200\s*每人/.test(cost('甲')));
-  assert.match(cost('乙'), /54,400.*人数未填，无法换算/);
+  assert.deepEqual([cost('乙').trim(), cost('乙', '.note')], ['JP¥54,400', '人数未填，无法换算']);
   await app.click('总额');
   await until(() => cost('甲').includes('54,400'));
-  // A phone has the switch in a comparison too, over the prices.
+  // A phone has the switch in a comparison too, over the prices, and no picture there to say it on: it stands with the price.
+  const change = (more) =>
+    world.post(OWNER, 'save-candidate', {
+      ...{ comparison_id: id, id: ids.乙 },
+      values: { [criteria[0].id]: { ...PRICE, amount: 60000, ...more } },
+    });
+  await change({ guests: null });
   const phone = await open(t, world, OWNER, { formFactor: 'phone' });
   await until(() => phone.button('选择 甲'));
   await phone.compare('甲', '乙');
   const prices = () => phone.doc.querySelector(`.groups [aria-label="${logic.criterionName(criteria[0])}"]`)?.textContent ?? '';
   await phone.click('人均');
-  await until(() => /27,200\s*每人/.test(prices()));
+  await until(() => /27,200\s*每人/.test(prices()) && /60,000\s*人数未填，无法换算/.test(prices()));
+  await phone.click('总额');
+  await change();
+  phone.event(`plugin:${manifest.id}:changed`);
+  await until(() => /54,400\s*最低/.test(prices()));
   const own = { basis: 'person' };
   const price = { amount: 100, guests: null };
   for (const [wanted, guests, times, basis] of [[null, 4, 1, 'person'], ['total', 4, 4, 'total'], ['total', null, 1, 'person']])
@@ -3019,7 +4075,7 @@ for (const formFactor of ['desktop', 'phone'])
       await until(() => app.view() === 'archive');
     };
     await archive(0);
-    assert.match(app.text(), /归档中没有候选/);
+    assert.match(app.text(), /还没有归档的候选/);
     tap(stage(), stage(), 60);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(app.view(), 'archive', 'a swipe');
@@ -3098,4 +4154,796 @@ test('the reason belongs to the slider wherever one can score', async (t) => {
     await app.compare('甲', '乙');
     await check(`comparison, ${formFactor}`);
   }
+});
+
+const listing = (title, more = {}) => ({
+  ...{ id: title, title, type: 'hotel', date_from: null, date_to: null, filed_at: null, filed_by: null, travelers: null, candidates: [] },
+  ...more,
+});
+test('what is searched for and filtered is told from one list', () => {
+  const { setLocale, passes, NO_FILTER, isOn, filterText, search, findable, recent, datesOf } = logic;
+  setLocale('zh');
+  const all = [
+    listing('河边', { date_from: '2027-04-02', date_to: '2027-04-04', candidates: ['白桦庄', '灯笼小馆'] }),
+    listing('晚餐', { travelers: [2, 7], type: 'restaurant', date_from: '2027-04-04', candidates: ['小食堂'] }),
+    listing('小演出', { type: 'event', date_to: '2027-11-01' }),
+    listing('备选', { type: 'event' }),
+    listing('旧小屋', { date_from: '2027-04-03', filed_at: '2027-01-01' }),
+  ];
+  for (const [filter, found] of [
+    [{}, '河边 晚餐 小演出 备选 旧小屋'],
+    [{ from: '2027-04-04', to: '2027-04-04' }, '河边 晚餐'],
+    [{ from: '2027-04-05', to: '2027-12-01' }, '小演出'],
+    // With one end only, it is that day.
+    [{ to: '2027-04-03' }, '河边 旧小屋'],
+    [{ undated: true }, '备选'],
+    [{ from: '2027-04-02', to: '2027-04-02', undated: true }, '河边 备选'],
+    [{ types: ['event', 'restaurant'] }, '晚餐 小演出 备选'],
+    [{ types: ['event'], undated: true }, '备选'],
+    [{ from: '2028-01-01', to: '2028-01-01' }, ''],
+  ]) {
+    const whole = { ...NO_FILTER, ...filter };
+    assert.equal(all.filter((one) => passes(whole, one)).map(({ title }) => title).join(' '), found, JSON.stringify(filter));
+    assert.equal(isOn(whole), Object.keys(filter).length > 0);
+  }
+  const wanted = { from: '2027-04-04', to: '2027-04-04', types: ['event', 'hotel'], undated: true };
+  assert.equal(filterText(wanted), '住宿、活动 · 4月4日 · 没有日期');
+  assert.deepEqual([datesOf(all[1]), datesOf(all[2]), datesOf(all[3])], ['4月4日', '11月1日', null]);
+  const list = findable(all, [{ id: 1, name: '小安' }, { id: 2, name: '宁' }]);
+  for (const [typed, found] of [
+    ['小', '小演出 河边（灯笼小馆） 晚餐（小食堂） 旧小屋'],
+    ['４月3日', '河边 旧小屋'],
+    ['2027-04-04', '河边 晚餐'],
+    ['4/4', '河边 晚餐'],
+    ['1月', ''],
+    ['11月', '小演出'],
+    ['住宿 白桦', '河边（白桦庄）'],
+    ['HOTEL', '河边 旧小屋'],
+    ['没有', ''],
+    // By whom it is for, unless that is everyone.
+    ['宁', '晚餐（宁）'],
+    ['宁 食堂', '晚餐（小食堂 宁）'],
+  ])
+    assert.equal(
+      search(list, typed).map(({ title, hit, who }) => title + (hit || who ? `（${[hit, who].filter(Boolean).join(' ')}）` : '')).join(' '),
+      found,
+      typed,
+    );
+  // The newest first, after those opened last; the archived ones at the end, and the open one after the rest of its kind.
+  assert.equal(recent(list, ['晚餐', '河边'], '晚餐').map(({ title }) => title).join(' '), '河边 备选 小演出 晚餐 旧小屋');
+});
+
+// A trip with these comparisons, each of two candidates: `['晚餐', 'restaurant', '2027-04-02']`.
+async function shelved(t, list, { user = OWNER, readOnly = false, ...look } = {}) {
+  const world = await setup(t);
+  const ids = {};
+  for (const [title, type, from = null, to = null] of list) {
+    const comparison = { title, type, date_from: from, date_to: to, guests: null, rooms: null, criteria: [] };
+    ids[title] = (await world.post(OWNER, 'save-comparison', comparison)).id;
+    for (const name of ['甲', '乙']) await world.post(OWNER, 'save-candidate', { comparison_id: ids[title], name: `${title}${name}` });
+  }
+  if (readOnly) world.trips[TRIP].canEditPlaces = false;
+  const app = await open(t, world, user, look);
+  await until(() => app.doc.querySelector('.strip-tabs, .deck-button'));
+  const refresh = () => app.event(`plugin:${manifest.id}:changed`);
+  const listed = async () => (await world.get(OWNER, 'state')).comparisons;
+  // On a phone they are all behind the button with the name of the open one.
+  const unfold = async () => {
+    await until(() => !app.doc.querySelector('.leaving'));
+    if (look.formFactor === 'phone' && !app.doc.querySelector('.deck')) (await until(() => app.doc.querySelector('.deck-button'))).click();
+  };
+  const shows = async (wanted) => {
+    await unfold();
+    await until(() => app.shelf() === wanted).catch(() => assert.equal(app.shelf(), wanted));
+  };
+  return { world, app, ids, refresh, listed, shows, unfold };
+}
+const FOUR = [
+  ['住处', 'hotel', '2027-04-02', '2027-04-04'],
+  ['晚餐', 'restaurant', '2027-04-02'],
+  ['演出', 'event', '2027-04-03'],
+  ['备选', 'event'],
+];
+const fileShow = async (app, shows) => {
+  await app.click('演出');
+  await shows('住处 晚餐 [演出] 备选');
+  await app.click('编辑对比');
+  await app.click('归档对比');
+  await shows('住处 晚餐 [备选]');
+  await until(() => !app.doc.querySelector('dialog'));
+};
+
+for (const formFactor of ['desktop', 'phone'])
+  test(`the comparisons are searched and filtered on a ${formFactor}`, async (t) => {
+    const phone = formFactor === 'phone';
+    const session = new Map();
+    const { world, app, ids, shows, refresh, unfold } = await shelved(t, FOUR, { formFactor, session });
+    const options = () => [...app.doc.querySelectorAll('.spot [role=option]')].map((node) => node.textContent);
+    const seek = async (text) => {
+      await unfold();
+      if (!app.doc.querySelector('.spot')) await app.click('搜索对比');
+      await app.type('搜索', text);
+    };
+    await shows('住处 晚餐 演出 [备选]');
+    if (!phone) {
+      // One stop for all of them: the arrows only point, and leave the cards alone.
+      const tabs = [...app.doc.querySelectorAll('[role=tab]')];
+      assert.deepEqual(tabs.map(({ tabIndex }) => tabIndex), [-1, -1, -1, 0]);
+      tabs[3].focus();
+      for (const [key, at] of [['ArrowRight', 0], ['ArrowLeft', 3], ['Home', 0], ['End', 3], ['ArrowLeft', 2]]) {
+        app.press(key);
+        assert.equal(app.doc.activeElement, tabs[at], key);
+      }
+      await shows('住处 晚餐 演出 [备选]');
+      assert.equal(app.doc.querySelector('[role=tabpanel]').ariaLabel, '备选');
+      assert.equal(app.doc.querySelector('[role=tabpanel]').id, tabs[3].getAttribute('aria-controls'));
+    }
+    // It starts where one types, and Enter opens what is marked.
+    await app.click('搜索对比');
+    await until(() => app.doc.activeElement === app.field('搜索'));
+    assert.equal(options().join(), '演出4月3日,晚餐4月2日,住处4/2 – 4/4,备选');
+    await seek('晚餐乙');
+    await until(() => options().join() === '晚餐候选：晚餐乙4月2日');
+    app.press('Enter');
+    await shows('住处 [晚餐] 演出 备选');
+    await seek('什么都不是');
+    await until(() => app.doc.querySelector('.spot .none'));
+    app.press('Escape');
+    await until(() => !app.doc.querySelector('.spot'), 'at once, not after emptying the field');
+    await seek(' ');
+    await until(() => options()[0] === '备选', 'the one that was open before comes first');
+    app.press('ArrowDown');
+    await until(() => app.doc.querySelector('.spot [data-at]').textContent.startsWith('演出'));
+    app.press('Enter');
+    await shows('住处 晚餐 [演出] 备选');
+
+    // A filter holds at once, and opens the first that passes when the open one does not.
+    const filter = async () => {
+      await unfold();
+      await app.click([...app.doc.querySelectorAll('button')].map((node) => node.ariaLabel).find((label) => /^筛选/.test(label)));
+    };
+    const only = async (label) => (await until(() => app.field(label))).click();
+    const shut = async () => (phone ? app.click('关闭', app.doc.querySelector('.sifts')) : app.press('Escape'));
+    await filter();
+    await only('住宿');
+    await shows('[住处]');
+    await only('餐厅');
+    await shows('[住处] 晚餐');
+    await only('没有日期的对比');
+    await until(() => app.text().includes('没有符合筛选的对比'));
+    await shows('');
+    await only('住宿');
+    await only('餐厅');
+    await shows('[备选]');
+    await only('没有日期的对比');
+    await shows('住处 晚餐 演出 [备选]');
+    if (phone) await app.type('从', '2027-04-03');
+    else await app.click('2027年4月3日');
+    await shows('[住处] 演出');
+    assert.ok(app.button('筛选：4月3日'));
+    if (phone) await app.type('从', '2027-04-02');
+    else await app.click('2027年4月2日');
+    if (phone) await app.type('到', '2027-04-03');
+    await shows('[住处] 晚餐 演出');
+    await shut();
+    await until(() => !app.doc.querySelector('.sift'));
+
+    // It is kept while signed in, and what others change does not take the open one away.
+    const again = await open(t, world, OWNER, { formFactor, session });
+    if (phone) await until(() => again.doc.querySelector('.deck-button b[data-on]')).then((node) => node.parentElement.click());
+    await until(() => again.shelf() === '[住处] 晚餐 演出');
+    const { comparison } = await world.get(OWNER, 'state', { id: ids.住处 });
+    await world.post(FRIEND, 'save-comparison', { ...comparison, date_from: '2027-04-04', date_to: '2027-04-05', criteria: [] });
+    const later = { id: ids.演出, title: '演出', type: 'event', date_from: '2027-04-05', date_to: null, criteria: [] };
+    await world.post(FRIEND, 'save-comparison', { ...comparison, ...later });
+    refresh();
+    await shows('[住处] 晚餐');
+    // Whatever is asked for can be seen, so then the filter goes.
+    await seek('备选');
+    await until(() => options().join() === '备选');
+    app.press('Enter');
+    await shows('住处 晚餐 演出 [备选]');
+    await until(() => app.notices()[0] === '已取消筛选，以便显示“备选”');
+    assert.ok(app.button('筛选对比'));
+    assert.deepEqual([app.errors, again.errors], [[], []]);
+  });
+
+test('a phone keeps all comparisons behind one button', async (t) => {
+  for (const calm of [true, false]) {
+    const seen = new Set(['住处', '晚餐']);
+    const sees = (node) => seen.has(node.querySelector('strong').textContent);
+    const { world, app, ids, refresh, shows, unfold } = await shelved(t, FOUR, { formFactor: 'phone', sees, calm });
+    const thumbs = [];
+    const { route } = world;
+    world.route = (user, method, path, input) => {
+      if (path === '/thumbs') thumbs.push(input.query.ids);
+      return route(user, method, path, input);
+    };
+    const button = () => app.doc.querySelector('.deck-button');
+    const gone = () => until(() => !app.doc.querySelector('.deck'), 'It did not close');
+    for (const title of ['住处', '演出']) {
+      const { comparison } = await world.get(OWNER, 'state', { id: ids[title] });
+      await world.picture(OWNER, comparison.candidates[1].id, { text: title });
+    }
+    refresh();
+    await until(() => button().ariaLabel === '备选，4 个对比');
+    await unfold();
+    // Only what is about to be seen asks for its picture.
+    await until(() => app.doc.querySelector('.deck .cover img'));
+    assert.deepEqual([thumbs.length, thumbs[0].split(',').length, app.doc.querySelectorAll('.deck .cover img').length], [1, 1, 1]);
+    assert.equal(app.doc.activeElement.textContent, '备选', 'where one is, is where one starts');
+    app.press('Escape');
+    if (!calm) await until(() => app.doc.querySelector('.deck.leaving:not([data-there])'), 'It takes the taps until the page is there');
+    await gone();
+    // Closed and opened again half way, it stays.
+    await unfold();
+    await app.click('完成');
+    await until(() => app.doc.querySelector('.deck.leaving'));
+    button().click();
+    await until(() => !app.doc.querySelector('.deck.leaving'));
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.ok(app.doc.querySelector('.deck'));
+    // What was tapped last is what opens.
+    const cards = () => [...app.doc.querySelectorAll('.deck li')];
+    const card = (title) => cards().find((node) => node.textContent.startsWith(title)).querySelector('button');
+    card('住处').click();
+    card('晚餐').click();
+    await gone();
+    assert.equal(button().ariaLabel, '晚餐，4 个对比');
+    assert.equal(app.doc.querySelector('.flight, [data-away]'), null);
+    // The archive is the other half, and shows itself where the open one is in it.
+    await world.post(FRIEND, 'archive-comparison', { id: ids.晚餐 });
+    refresh();
+    await until(() => button().ariaLabel === '晚餐，3 个对比');
+    await shows('[晚餐]');
+    assert.ok(app.button('筛选对比'));
+    await app.click('恢复对比“晚餐”');
+    await until(() => app.doc.querySelector('.deck .notice').textContent.startsWith('已恢复对比“晚餐”。'));
+    await shows('住处 [晚餐] 演出 备选');
+    assert.equal(app.doc.querySelectorAll('.deck > .foot .segmented .icon').length, 2);
+    // Looking through the archive changes nothing about the page below.
+    await app.click('已归档', app.doc.querySelector('.deck'));
+    await until(() => app.doc.querySelector('.deck').textContent.includes('还没有归档的对比'));
+    await app.click('完成');
+    await gone();
+    assert.equal(button().ariaLabel, '晚餐，4 个对比');
+    await unfold();
+    // A new one opens, and is no longer hidden behind the others.
+    await app.click('新建对比', app.doc.querySelector('.deck'));
+    await app.click('住宿', app.doc.querySelector('.menu'));
+    await app.type('名称', '山上');
+    await app.click('新建', app.doc.querySelector('dialog:not(.deck)'));
+    await gone();
+    await until(() => button().ariaLabel === '山上，5 个对比');
+    assert.deepEqual(app.errors, []);
+  }
+});
+
+test('a page grows from its card to the window', () => {
+  const card = { x: 12, y: 80, w: 195, h: 220 };
+  for (const [at, transform, clipPath, page] of [
+    [0, 'translate(12px, 80px) scale(0.5)', 'inset(0 0 calc(100% - 440px) 0 round 32px)', 0],
+    [0.5, 'translate(6px, 40px) scale(0.75)', 'inset(0 0 calc(100% - 540px) 0 round 10.666666666666666px)', 1],
+    [1, 'translate(0px, 0px) scale(1)', 'inset(0 0 calc(100% - 640px) 0 round 0px)', 1],
+  ])
+    assert.deepEqual(logic.pose(card, { w: 390, h: 640 }, 16, at), { transform, clipPath, tall: 640, page });
+  // On a phone on its side the card is higher than the window once it is as wide.
+  assert.equal(logic.pose(card, { w: 780, h: 300 }, 16, 0).tall, 880);
+});
+
+test('the filter opens at the month it is here', async (t) => {
+  const { TZ } = process.env;
+  process.env.TZ = 'Asia/Shanghai';
+  t.after(() => (TZ === undefined ? delete process.env.TZ : (process.env.TZ = TZ)));
+  const { world, app, refresh } = await shelved(t, [['演出', 'event'], ['备选', 'event']]);
+  world.trips[TRIP].data.start_date = null;
+  const { Date: Real } = app.window;
+  // Half past seven in the morning of the first of May.
+  app.window.Date = class extends Real {
+    constructor(...args) {
+      super(...(args.length ? args : ['2027-04-30T23:30:00Z']));
+    }
+  };
+  refresh();
+  await until(async () => !(await world.get(OWNER, 'state')).trip.start);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await app.click('筛选对比');
+  await until(() => app.doc.querySelector('.calendar'));
+  assert.match(app.doc.querySelector('.calendar').textContent, /2027年5月/);
+});
+
+test('a member without edit rights can only look', async (t) => {
+  const { world, app, ids, shows, refresh } = await shelved(t, FOUR, { user: FRIEND, readOnly: true });
+  await shows('住处 晚餐 演出 [备选]');
+  await world.post(OWNER, 'archive-comparison', { id: ids.晚餐 });
+  refresh();
+  await shows('住处 演出 [备选]');
+  await until(() => app.notices()[0] === '安已归档“晚餐”');
+  assert.deepEqual(['新建对比', '编辑对比', '恢复'].filter((name) => app.button(name)), []);
+  assert.ok(app.button('搜索对比') && app.button('筛选对比'));
+  await app.click('已归档的对比');
+  await shows('[晚餐]');
+  await until(() => app.text().includes('这个对比已归档'));
+  assert.equal(app.button('恢复对比'), undefined);
+  await app.click('已归档的对比');
+  await shows('住处 演出 [备选]');
+  const small = await open(t, world, FRIEND, { formFactor: 'phone' });
+  (await until(() => small.doc.querySelector('.deck-button'))).click();
+  await until(() => small.shelf() === '住处 演出 [备选]');
+  await small.click('已归档');
+  await until(() => small.shelf() === '晚餐');
+  assert.deepEqual(['新建对比', '恢复对比“晚餐”'].filter((name) => small.button(name)), []);
+});
+
+test('the archive is the other half of the comparisons', async (t) => {
+  const { world, app, ids, shows, refresh } = await shelved(t, FOUR);
+  const archive = () => app.button('已归档的对比');
+  const nothing = async (text) => {
+    await until(() => app.doc.querySelector('.start h2')?.textContent === text);
+    assert.equal(app.doc.querySelector('.tabs > p').textContent, text);
+  };
+  await app.click('晚餐');
+  await shows('住处 [晚餐] 演出 备选');
+  // With nothing in it that is said, and there are two ways back.
+  for (const back of ['已归档的对比', '返回对比']) {
+    await app.click('已归档的对比');
+    await nothing('还没有归档的对比');
+    assert.equal(archive().ariaPressed, 'true');
+    await app.click(back);
+    await shows('住处 [晚餐] 演出 备选');
+  }
+  // It opens at what was archived last, and leaves at what was open before.
+  for (const title of ['住处', '演出']) {
+    await world.post(OWNER, 'archive-comparison', { id: ids[title] });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  refresh();
+  await shows('[晚餐] 备选');
+  await app.click('已归档的对比');
+  await shows('[演出] 住处');
+  assert.ok(app.doc.querySelector('.tabs .half') && app.doc.querySelector('[role=tablist]').ariaLabel === '已归档的对比');
+  await app.click('已归档的对比');
+  await shows('[晚餐] 备选');
+  // The filter holds on both sides.
+  await app.click('已归档的对比');
+  await shows('[演出] 住处');
+  await app.click('筛选对比');
+  (await until(() => app.field('住宿'))).click();
+  await shows('[住处]');
+  app.press('Escape');
+  await app.click('已归档的对比');
+  await nothing('没有符合筛选的对比');
+  await app.click('已归档的对比');
+  await shows('[住处]');
+  await app.click('取消筛选');
+  await shows('演出 [住处]');
+  // What is searched for shows itself in the half that it is in.
+  for (const [typed, wanted] of [['晚餐', '[晚餐] 备选'], ['演出', '[演出] 住处']]) {
+    await app.click('搜索对比');
+    await until(() => app.doc.querySelector('.spot input'));
+    await app.type('搜索', typed);
+    await until(() => app.doc.querySelectorAll('.spot [role=option]').length === 1);
+    app.press('Enter');
+    await shows(wanted);
+  }
+  // Deleted by somebody else while it is open, it leaves whoever looks among those that are left.
+  await world.post(OWNER, 'delete-comparison', { id: ids.演出 });
+  refresh();
+  await shows('晚餐 [备选]');
+  assert.deepEqual(app.errors, []);
+});
+
+test('tabs that do not fit are reached by wheel, by dragging and by arrows', async (t) => {
+  const { app, shows } = await shelved(t, FOUR);
+  const { window } = app.doc.defaultView;
+  const box = app.doc.querySelector('.strip-tabs');
+  // jsdom lays nothing out: 400px are seen of 1000.
+  Object.defineProperties(box, { clientWidth: { value: 400 }, scrollWidth: { value: 1000 } });
+  box.style.overflowX = 'auto';
+  box.scrollBy = ({ left }) => {
+    box.scrollLeft = Math.max(0, Math.min(600, box.scrollLeft + left));
+    box.dispatchEvent(new window.Event('scroll'));
+  };
+  const wheel = (deltaY, more = {}) => {
+    const event = new window.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true, ...more });
+    box.firstChild.dispatchEvent(event);
+    return [box.scrollLeft, event.defaultPrevented];
+  };
+  assert.deepEqual([wheel(-100), wheel(100), wheel(700)], [[0, false], [100, true], [600, true]]);
+  for (const [deltaY, more] of [[100], [20, { deltaX: 50 }], [-50, { ctrlKey: true }]])
+    assert.deepEqual(wheel(deltaY, more), [600, false], 'left to the browser');
+  const arrows = () => ['before', 'after'].filter((side) => app.doc.querySelector(`.strip-step.${side}`)).join();
+  await until(() => arrows() === 'before');
+  app.doc.querySelector('.strip-step.before').click();
+  await until(() => arrows() === 'before,after' && box.scrollLeft === 320);
+  // Dragged, it opens nothing; let go where it was pressed, it does.
+  const tab = [...box.children].find((one) => one.textContent === '晚餐');
+  const drag = (path) => {
+    const moves = path.map((x) => ['pointermove', x, 1]);
+    for (const [type, clientX, buttons] of [['pointerdown', 200, 1], ...moves, ['pointerup', path.at(-1), 0]]) {
+      const event = new window.MouseEvent(type, { clientX, buttons, bubbles: true });
+      Object.assign(event, { pointerType: 'mouse', pointerId: 1 });
+      tab.dispatchEvent(event);
+    }
+    tab.click();
+  };
+  drag([190, 150]);
+  assert.equal(box.scrollLeft, 370);
+  await shows('住处 晚餐 演出 [备选]');
+  drag([203]);
+  assert.equal(box.scrollLeft, 370);
+  await shows('住处 [晚餐] 演出 备选');
+  // The one that was open keeps its width until the mouse has left the tabs.
+  const whole = () => [...box.querySelectorAll('[data-whole]')].map((one) => one.textContent).join();
+  assert.equal(whole(), '晚餐');
+  const over = (type, relatedTarget) => {
+    const event = new window.MouseEvent(type, { bubbles: true, relatedTarget });
+    tab.dispatchEvent(Object.assign(event, { pointerType: 'mouse' }));
+  };
+  over('pointerover', app.doc.body);
+  box.firstChild.click();
+  await shows('[住处] 晚餐 演出 备选');
+  assert.equal(whole(), '住处,晚餐');
+  over('pointerout', app.doc.body);
+  await until(() => whole() === '住处');
+  assert.deepEqual(app.errors, []);
+});
+
+test('a comparison is archived, taken back and restored', async (t) => {
+  const { world, app, ids, shows, refresh, listed } = await shelved(t, FOUR);
+  const names = async () => (await listed()).filter(({ filed_at: at }) => at).map(({ title }) => title).join();
+  const settings = async (name) => {
+    await app.click('编辑对比');
+    await app.click(name, await until(() => app.doc.querySelector('dialog')));
+  };
+  await app.click('演出');
+  await shows('住处 晚餐 [演出] 备选');
+  // What was entered is asked about first.
+  await app.click('编辑对比');
+  await app.type('名称', '别的');
+  app.asked.refuse = true;
+  await app.click('归档对比');
+  await until(() => app.asked.length === 1);
+  assert.equal(await names(), '');
+  app.asked.refuse = false;
+  await app.click('归档对比');
+  await shows('住处 晚餐 [备选]');
+  assert.deepEqual([app.notices()[0], await names()], ['已归档“演出”撤销', '演出']);
+  const undo = async () => {
+    await until(() => !app.doc.querySelector('dialog'));
+    app.press('z', {}, app.doc.body);
+  };
+  await undo();
+  await shows('住处 晚餐 [演出] 备选');
+  assert.equal(await names(), '');
+
+  // A step with a candidate and one with a comparison are taken back in their order.
+  await until(() => app.cards('grid') === '演出甲演出乙');
+  app.button('查看 演出甲 的详情').focus();
+  app.press('a');
+  await until(() => app.cards('grid') === '演出乙' && app.posted.length === 3);
+  await world.post(FRIEND, 'archive-comparison', { id: ids.住处 });
+  refresh();
+  await until(() => app.notices()[0] === '宁已归档“住处”恢复');
+  await shows('晚餐 [演出] 备选');
+  await app.click('恢复', app.doc.querySelector('.notice'));
+  await shows('住处 晚餐 [演出] 备选');
+  app.press('z', {}, app.doc.body);
+  await shows('晚餐 [演出] 备选');
+  app.press('z', {}, app.doc.body);
+  await until(() => app.cards('grid') === '演出甲演出乙');
+
+  // Somebody else archives the open one: it stays, says so, and can be restored from there.
+  app.press('1', {}, app.doc.body);
+  await until(() => app.view() === 'overview');
+  await world.post(FRIEND, 'archive-comparison', { id: ids.演出 });
+  refresh();
+  await until(() => /这个对比已归档（宁，/.test(app.text()));
+  await shows('晚餐 备选');
+  assert.equal(app.cards('grid'), '演出甲演出乙');
+  // Archiving what is archived already is said as it was.
+  await app.click('恢复对比');
+  await shows('晚餐 [演出] 备选');
+  await app.click('编辑对比');
+  await until(() => app.button('归档对比'));
+  await world.post(FRIEND, 'archive-comparison', { id: ids.演出 });
+  await app.click('归档对比');
+  await until(() => app.notices()[0] === '宁已先归档“演出”恢复');
+  await shows('晚餐 [备选]');
+
+  // With all of them put away there is a way to a new one, and one to the archive.
+  await settings('归档对比');
+  await shows('[晚餐]');
+  await settings('归档对比');
+  await until(() => app.text().includes('所有对比都已归档'));
+  assert.ok(app.button('新建对比') && app.doc.querySelector('.types'));
+  await app.click('打开归档');
+  await shows('[晚餐] 备选 演出 住处');
+  await app.click('备选');
+  await shows('晚餐 [备选] 演出 住处');
+  await app.click('恢复对比');
+  await shows('[备选]');
+  assert.deepEqual(app.errors, []);
+});
+
+test('a notice takes back its own step', async (t) => {
+  const { world, app, ids, shows, refresh, listed } = await shelved(t, FOUR);
+  const { route } = world;
+  const filed = async () => (await listed()).filter(({ filed_at: at }) => at).map(({ title }) => title).join();
+  const away = () => {
+    const gone = world.db.prepare('SELECT name FROM candidates WHERE archived_at IS NOT NULL ORDER BY name').all();
+    return gone.map(({ name }) => name).join();
+  };
+  const archive = async (name) => {
+    await until(() => app.button(`查看 ${name} 的详情`));
+    app.button(`查看 ${name} 的详情`).focus();
+    app.press('a');
+    await until(() => app.notices()[0] === `已归档“${name}”撤销` && away().includes(name));
+  };
+  await fileShow(app, shows);
+  // Another comparison is open by now, and a whole one was archived before.
+  await archive('备选甲');
+  await app.click('住处');
+  await shows('[住处] 晚餐 备选');
+  await app.click('撤销', app.doc.querySelector('.notice'));
+  await until(() => app.notices()[0] === '已撤销：“备选甲”' && !away());
+  assert.equal(await filed(), '演出');
+  // So does the offer to restore what somebody else archived.
+  await app.click('备选');
+  await until(() => app.cards('grid') === '备选甲备选乙');
+  const { id } = (await world.get(FRIEND, 'state', { id: ids.备选 })).comparison.candidates[1];
+  await world.post(FRIEND, 'archive', { ids: [id] });
+  refresh();
+  await until(() => app.notices()[0] === '宁已归档“备选乙”恢复');
+  await app.click('住处');
+  await shows('[住处] 晚餐 备选');
+  await app.click('恢复', app.doc.querySelector('.notice'));
+  await until(() => /^已恢复“备选乙”/.test(app.notices()[0]) && !away());
+  // Somebody else was first, which is known only once another one is open.
+  let answer;
+  world.route = async (...args) => {
+    if (args[2] !== '/archive' || answer) return route(...args);
+    await new Promise((resolve) => (answer = resolve));
+    await route(FRIEND, ...args.slice(1));
+    return route(...args);
+  };
+  app.button('查看 住处甲 的详情').focus();
+  app.press('a');
+  await until(() => answer);
+  await app.click('备选');
+  await shows('住处 晚餐 [备选]');
+  answer();
+  await until(() => app.notices()[0] === '宁已归档“住处甲”恢复');
+  assert.deepEqual(app.errors, []);
+});
+
+test('a comparison is restored once however often it is asked for', async (t) => {
+  const { world, app, shows } = await shelved(t, FOUR);
+  const asked = (path) => world.paths.filter((one) => one === path).length;
+  const { route } = world;
+  world.paths = [];
+  let answer;
+  let refuse = true;
+  world.route = async (...args) => {
+    world.paths.push(args[2]);
+    if (args[2] !== '/restore-comparison') return route(...args);
+    await new Promise((resolve) => (answer = resolve));
+    return refuse ? { error: 'failed', status: 500 } : route(...args);
+  };
+  const undo = () => app.press('z', {}, app.doc.body);
+  await fileShow(app, shows);
+  for (const [refused, times, shelf] of [[true, 1, '住处 晚餐 [备选]'], [false, 2, '住处 晚餐 [演出] 备选']]) {
+    refuse = refused;
+    answer = null;
+    undo();
+    undo();
+    await until(() => answer);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(asked('/restore-comparison'), times);
+    answer();
+    // A refused one can be tried again.
+    if (refused) await until(() => app.notices()[0] === '操作未完成，请重试。');
+    await shows(shelf);
+  }
+  // Restored from where it is open, it does not call back whoever has left it since.
+  await fileShow(app, shows);
+  await app.click('已归档的对比');
+  await shows('[演出]');
+  await until(() => app.cards('grid') === '演出甲演出乙');
+  answer = null;
+  await app.click('恢复对比');
+  await until(() => answer);
+  await app.click('已归档的对比');
+  await shows('住处 晚餐 [备选]');
+  answer();
+  await shows('住处 晚餐 演出 [备选]');
+  assert.deepEqual(app.errors, []);
+});
+
+for (const [what, again] of [
+  ['when asked', (app) => app.click('重试')],
+  ['after a change', async (app) => app.event(`plugin:${manifest.id}:changed`)],
+])
+  test(`a first load that failed resumes ${what}`, async (t) => {
+    const { world, ids } = await shelved(t, FOUR);
+    await world.post(OWNER, 'archive-comparison', { id: ids.演出 });
+    const session = new Map([['opened', [ids.演出]], ['filter', { types: ['event'] }]]);
+    const { route } = world;
+    world.route = async () => ({ error: 'failed', status: 500 });
+    const app = await open(t, world, OWNER, { session });
+    await until(() => app.button('重试'));
+    world.route = route;
+    await again(app);
+    await until(() => app.shelf() === '[演出]');
+    assert.equal(app.button('已归档的对比').ariaPressed, 'true');
+    assert.ok(app.button('筛选：活动') ?? app.doc.querySelector('[data-on]'));
+    assert.deepEqual(app.errors, []);
+  });
+
+test('another comparison ends the show of the last one', async (t) => {
+  const { app, ids, shows, listed } = await shelved(t, FOUR, { calm: false });
+  await app.click('演出');
+  await app.click('查看 演出甲 的详情');
+  await app.click('选定');
+  await app.add('只加地点');
+  await until(() => app.doc.querySelector('[data-show]'));
+  await app.click('晚餐');
+  await shows('住处 [晚餐] 备选');
+  await until(() => app.notices()[0] === '已归档“演出”撤销');
+  assert.deepEqual([(await listed()).find(({ id }) => id === ids.演出).filed_at !== null, app.errors], [true, []]);
+});
+
+test('choosing one puts the comparison away, and only then', async (t) => {
+  const { world, app, ids, shows, listed } = await shelved(t, FOUR);
+  const trip = world.trips[TRIP];
+  const choose = async (title, name) => {
+    await app.click(title);
+    await app.click(`查看 ${title}${name} 的详情`);
+    await app.click('选定');
+    await app.ask();
+  };
+  const filed = async () => (await listed()).filter(({ filed_at: at }) => at).map(({ title }) => title).join();
+  const { route } = world;
+  let refused = 1;
+  world.route = (user, method, path, input) =>
+    path === '/archive-comparison' && refused-- > 0 ? { error: 'failed', status: 500 } : route(user, method, path, input);
+  await shows('住处 晚餐 演出 [备选]');
+  await choose('演出', '甲');
+  assert.equal(app.field('加入行程后，把这个对比归档').checked, true);
+  await app.click('只加地点');
+  // Added, not archived: only the second half is tried again.
+  await until(() => /^演出甲 已加入行程，但对比“演出”没有归档：操作未完成，请重试。再试归档$/.test(app.notices()[0]));
+  assert.deepEqual([trip.places.length, await filed()], [1, '']);
+  await app.click('再试归档');
+  await shows('住处 晚餐 [备选]');
+  assert.deepEqual([trip.places.length, await filed()], [1, '演出']);
+  await app.click('撤销');
+  await shows('住处 晚餐 [演出] 备选');
+  assert.deepEqual([app.notices()[0], trip.places.length, await filed()], ['已恢复对比“演出”。“演出甲”仍在行程里。', 1, '']);
+  // With one in the trip already there may be more to come, so it is not ticked.
+  await choose('演出', '乙');
+  assert.equal(app.field('加入行程后，把这个对比归档').checked, false);
+  await app.click('只加地点');
+  await until(() => app.notices()[0] === '演出乙 已加入行程');
+  assert.equal(await filed(), '');
+  // What is not added is not archived either.
+  await choose('晚餐', '甲');
+  await world.post(FRIEND, 'archive', { ids: [(await world.get(OWNER, 'state', { id: ids.晚餐 })).comparison.candidates[0].id] });
+  await app.click('只加地点');
+  await until(() => app.text().includes('请先恢复'));
+  assert.deepEqual([trip.places.length, await filed()], [2, '']);
+  assert.deepEqual(app.errors, []);
+});
+
+test('an archived comparison gives a place, which is no choice', async (t) => {
+  const { world, app, ids, shows, refresh } = await shelved(t, FOUR);
+  const trip = world.trips[TRIP];
+  const warned = () => [...app.doc.querySelectorAll('.warnings li')].map((node) => node.textContent);
+  const answers = () => [...app.asks().querySelectorAll('footer button')].map((node) => node.textContent);
+  const card = (name) => [...app.doc.querySelectorAll('.card')].find((node) => node.querySelector('strong').textContent === name);
+  const chip = (name) => card(name).querySelector('.rise > .chip')?.textContent;
+  // Somebody archives it while one is about to be chosen: that is said, and it goes on by the rules of an archived one.
+  await app.click('演出');
+  await app.click('查看 演出甲 的详情');
+  await app.click('选定');
+  await app.ask();
+  await world.post(FRIEND, 'archive-comparison', { id: ids.演出 });
+  await app.click('加入并创建预订');
+  await until(() => answers().length === 2 && app.asks().textContent.includes('“演出”已经归档，但是您仍然可以把它添加为旅行地点。'));
+  assert.deepEqual([answers(), trip.places.length], [['取消', '添加地点'], 0]);
+  assert.doesNotMatch(app.asks().textContent, /预订？|把这个对比归档/);
+  await app.click('添加地点', app.asks());
+  await until(() => app.notices()[0] === '演出甲 已添加为旅行地点');
+  assert.deepEqual([trip.places.length, trip.reservations, trip.days.flatMap(({ assignments }) => assignments)], [1, [], []]);
+  await until(() => !app.doc.querySelector('dialog'));
+  // It was archived without a choice, and adding a place is none either.
+  await app.click('返回总览');
+  await until(() => chip('演出甲') === '已添加地点');
+  await app.click('查看 演出乙 的详情');
+  await app.click('添加地点');
+  await until(() => warned().length);
+  assert.deepEqual(warned(), ['“演出”已经归档，但是您仍然可以把它添加为旅行地点。']);
+  assert.equal(app.doc.querySelectorAll('dialog').length, 1, 'with no place to link, one window says it all');
+  await app.click('取消');
+  // Restored, it can be chosen after all, and only then another one is told that it has been decided.
+  await app.click('恢复对比');
+  await shows('住处 晚餐 [演出] 备选');
+  await app.click('返回总览');
+  await app.click('查看 演出甲 的详情');
+  await app.click('选定');
+  await app.add('只加地点', false);
+  await until(() => app.notices()[0] === '演出甲 已加入行程');
+  assert.equal(trip.places.length, 1);
+  await world.post(FRIEND, 'archive-comparison', { id: ids.演出 });
+  refresh();
+  // Now it stands out, and has no need of a tag.
+  await until(() => app.doc.querySelector('[data-lead] strong')?.textContent === '演出甲');
+  assert.equal(chip('演出甲'), undefined);
+  await app.click('查看 演出乙 的详情');
+  await app.click('添加地点');
+  await until(() => warned()[0] === '“演出”已经选定，但是您仍然可以把它添加为旅行地点。');
+  assert.ok(app.asks());
+  await app.click('取消');
+  await until(() => !app.doc.querySelector('dialog'));
+  // With one to link, that comes first, and what was said there is not said again.
+  trip.places.push({ id: 90, name: '演出乙', address: null, lat: null, lng: null, website: null });
+  await app.click('添加地点');
+  await until(() => app.doc.querySelector('.linkable'));
+  await app.click('添加地点', app.doc.querySelector('dialog'));
+  await until(() => app.asks());
+  assert.deepEqual([warned().length, app.asks().querySelector('.warnings')], [1, null]);
+  assert.deepEqual(app.errors, []);
+});
+
+test('the days of a booking are asked for only where nobody knows them', async (t) => {
+  const { world, app } = await shelved(t, [['住处', 'hotel', '2027-04-02'], ['备选', 'event']]);
+  const trip = world.trips[TRIP];
+  const choose = async (name) => {
+    await app.click(`查看 ${name} 的详情`);
+    await app.click('选定');
+    return app.ask();
+  };
+  await choose('备选甲');
+  await app.type('预订在哪一天', '103');
+  await app.add('加入并创建预订', false);
+  await until(() => trip.reservations.length === 1 && !app.doc.querySelector('dialog'));
+  assert.deepEqual([trip.reservations[0].day_id, trip.reservations[0].reservation_time], [103, '2027-04-03']);
+  await app.click('住处');
+  // The first is known, and the second has to come after it. None of this stands in the way of the place alone.
+  await choose('住处甲');
+  assert.equal(app.field('入住').value, '102');
+  assert.doesNotMatch(app.asks().textContent, /住宿日期一并写入/);
+  for (const day of [null, '102']) {
+    if (day) await app.type('退房', day);
+    await app.click('加入并创建预订');
+    await until(() => app.asks().textContent.includes(day ? '须晚于入住日' : '请选择退房日'));
+  }
+  await app.type('退房', '104');
+  await app.add('加入并创建预订', false);
+  await until(() => trip.accommodations.length === 1 && !app.doc.querySelector('dialog'));
+  await choose('住处乙');
+  await app.add('只加地点', false);
+  await until(() => trip.places.length === 3);
+  assert.deepEqual(trip.accommodations.map(({ start_day_id, end_day_id }) => [start_day_id, end_day_id]), [[102, 104]]);
+  assert.deepEqual(app.errors, []);
+});
+
+test('a member who may not book is only asked about the place', async (t) => {
+  const { world, app, refresh } = await shelved(t, FOUR.slice(1), { user: FRIEND, locale: 'en' });
+  world.trips[TRIP].can = { reservation_edit: false };
+  const [{ id }] = (await world.get(OWNER, 'state')).comparison.candidates;
+  await world.post(OWNER, 'save-candidate', { id, lat: 43.06, lng: 141.35 });
+  for (const user of [OWNER, FRIEND]) await world.post(user, 'opinion', { candidate_id: id, score: 8 });
+  refresh();
+  await until(() => /Avg 8/.test(app.text()));
+  await app.click('View details of 备选甲');
+  await app.click('Choose');
+  // With nothing to know about it, there is only this one window.
+  const { textContent } = await until(app.asks);
+  assert.equal(app.doc.querySelectorAll('dialog').length, 1);
+  assert.doesNotMatch(textContent, /booking/);
+  await app.files(false, 'Then archive this comparison');
+  await app.click('Add place', app.asks());
+  await until(() => app.notices()[0] === '备选甲 was added to the trip');
+  assert.deepEqual([world.trips[TRIP].places.length, app.errors], [1, []]);
 });

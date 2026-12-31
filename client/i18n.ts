@@ -36,12 +36,14 @@ export const monthName = (value: string, year = true) =>
   new Intl.DateTimeFormat(tag(), { month: year ? 'long' : 'short', timeZone: 'UTC', ...(year && { year: 'numeric' }) }).format(
     new Date(value),
   );
-// The days of a week from the one it begins with, which a browser may not know. The first of 2024 was a Monday.
+// From Monday on, as the first of 2024 was one.
+export const dayName = (at: number, width: 'narrow' | 'short' | 'long' = 'short') =>
+  new Intl.DateTimeFormat(tag(), { weekday: width, timeZone: 'UTC' }).format(Date.UTC(2024, 0, 1 + at));
+// The days of a week from the one it begins with, which a browser may not know.
 export function weekdays() {
   const locale = new Intl.Locale(tag()) as Intl.Locale & { getWeekInfo?: () => { firstDay: number } };
   const first = locale.getWeekInfo?.().firstDay ?? 1;
-  const name = new Intl.DateTimeFormat(tag(), { weekday: 'narrow', timeZone: 'UTC' });
-  return { first, names: Array.from({ length: 7 }, (_, index) => name.format(Date.UTC(2024, 0, first + index))) };
+  return { first, names: Array.from({ length: 7 }, (_, index) => dayName(first - 1 + index, 'narrow')) };
 }
 
 // What a number has between its thousands and before its fraction in the language of the interface.

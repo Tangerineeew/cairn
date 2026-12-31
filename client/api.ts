@@ -2,6 +2,8 @@ import { t } from './i18n';
 import manifest from '../trek-plugin.json';
 import type { PageInfo, Rating } from '../shared/page-info.cjs';
 import { PICTURE, type Tax } from '../shared/values.cjs';
+import type { Sort } from './sort';
+import type { Week } from '../shared/hours.cjs';
 import type { BookingTimes, BookingTypeId, CriterionType, StayTimes } from '../shared/booking-types.cjs';
 
 export type { CriterionType };
@@ -34,13 +36,23 @@ export type Candidate = Filing &
   website: string | null;
   site: string | null;
   address: string | null;
+  phone: string | null;
+  email: string | null;
   lat: number | null;
   lng: number | null;
   // The first one is the cover.
   pictures: Picture[];
   notes: string | null;
+  // Of a type that has some.
+  opening_hours: Week | null;
   position: number;
   in_trip: 'none' | 'partial' | 'done';
+  // It is there because it was chosen, not as one more place of an archived comparison.
+  chosen: boolean;
+  // Since when, for one that is all there.
+  added_at: string | null;
+  // And which place of the trip it is.
+  place_id: number | null;
   values: Record<string, Value>;
   opinions: Opinion[];
 };
@@ -52,22 +64,52 @@ export type ComparisonFields = {
   guests: number | null;
   rooms: number | null;
 };
-export type Comparison = ComparisonFields & { id: string; criteria: Criterion[]; candidates: Candidate[] };
-export type Member = { id: number; name: string };
+// Both are null for a comparison that is not archived.
+export type Filed = { filed_at: string | null; filed_by: number | null };
+// Who it is for, by their ids: only they can see it. null is everyone, whoever joins the trip later included.
+type For = { travelers: number[] | null };
+// What every comparison of the trip is listed with. `candidates` has their names, and `cover` is the picture that stands for it.
+export type Listing = Pick<ComparisonFields, 'title' | 'type' | 'date_from' | 'date_to'> &
+  Filed & For & { id: string; candidates: string[]; cover: string | null };
+// `sort` is that of whoever is looking, or null until they choose one.
+export type Comparison = ComparisonFields &
+  Filed &
+  For & { id: string; criteria: Criterion[]; candidates: Candidate[]; sort: Sort | null };
+// `place` is where they stand among all, which their colour goes by. A guest has no account.
+export type Member = { id: number; name: string; place: number; guest: boolean };
 export type TripState = {
   me: number;
   can_edit: boolean;
   members: Member[];
   trip: { title: string; start: string | null; end: string | null; currency: string };
-  comparisons: { id: string; title: string; type: BookingTypeId }[];
+  comparisons: Listing[];
   comparison: Comparison | null;
 };
 export type Rates = { base: string; rates: Record<string, number> | null };
 export type Day = { id: number; date: string | null; title: string | null; number: number };
-export type Category = { id: number; name: string; icon: string | null };
-export type Choices = { days: Day[]; categories: Category[]; can_book: boolean };
+// A place of the trip that may be the one of a candidate, how far away it is in metres, and whether it is on the map.
+export type Offered = { id: number; name: string; address: string | null; distance: number | null; mapped: boolean };
+// `made` is the name of the new place an earlier try left in the trip, `chosen` the place that is linked to start with, if any. `booked`
+// has the days a booking would be for, and is `undated` where they have to be asked for.
+export type Choices = {
+  places: Offered[];
+  made: string | null;
+  chosen: number | null;
+  days: Day[];
+  booked: { start: number | null; end: number | null; undated: boolean };
+  can_book: boolean;
+};
 // A place the search found: `local` is what is written on the building, `source` who knows it.
-export type FoundPlace = { name: string; local: string; address: string; lat: number; lng: number; source: 'amap' | 'osm' | 'trek' };
+export type FoundPlace = {
+  name: string;
+  local: string;
+  address: string;
+  lat: number;
+  lng: number;
+  phone: string;
+  email: string;
+  source: 'amap' | 'osm' | 'trek';
+};
 export type ReadResult = Partial<PageInfo> & { platform: string | null; site: string; failed?: boolean; target?: string };
 
 export type Context = { tripId: string | null; locale?: string; viewport?: { formFactor?: 'phone' | 'desktop' } };
@@ -85,6 +127,7 @@ declare global {
         danger?: boolean;
       }): Promise<boolean>;
       openExternal(url: string): void;
+      navigate(to: string): void;
       session?: {
         get(key: string, options: { scope: 'trip' }): Promise<unknown>;
         set(key: string, value: unknown, options: { scope: 'trip' }): Promise<unknown>;
@@ -102,7 +145,23 @@ function explain(code: string) {
     case 'no_booking':
       return t('你没有编辑预订的权限，可以只添加地点。', 'You do not have permission to edit bookings. You can add the place only.');
     case 'gone':
-      return t('该内容已被删除，请刷新。', 'This was deleted. Please refresh.');
+      return t('这项内容已被删除，或者你已不在它的出行人里。', 'This was deleted, or you are no longer one of its travelers.');
+    case 'not_member':
+      return t('有人已不在这次旅行里，请重新选择出行人。', 'Somebody is no longer in this trip. Please choose the travelers again.');
+    case 'no_travelers':
+      return t(
+        '其他人刚改过出行人，这样保存就没有人能看到它了。请重新打开后再选择。',
+        'Somebody just changed the travelers, and saved like this nobody could see it. Open it again and choose.',
+      );
+    case 'not_traveler':
+      return t('你不在这个对比的出行人里，不能打分。', 'You are not one of the travelers of this comparison, so you cannot score.');
+    case 'place_gone':
+      return t('关联的地点已不在行程里，请重新确认。', 'The linked place is no longer in the trip. Please check again.');
+    case 'filed':
+      return t(
+        '这个对比刚刚归档了，不能再选定或创建预订，但仍然可以添加为旅行地点。',
+        'This comparison was just archived, so nothing can be chosen or booked from it. You can still add the place to the trip.',
+      );
     case 'archived':
       return t(
         '该候选已归档，请先恢复，再加入行程。',
@@ -121,12 +180,21 @@ function explain(code: string) {
       return t('这项预订的结束时间早于开始时间，请先修改候选的时间。', 'This booking would end before it starts. Change the times of the candidate first.');
     case 'option_used':
       return t('其他人刚在此处填写了会被清除的内容，请重新打开后再保存。', 'Somebody just filled in something this would clear. Open it again before you save.');
+    case 'too_many_comparisons':
+      return t(
+        '对比的数量已达上限，已归档的和只对部分人可见的也计算在内。请先删除不需要的对比。',
+        'You have reached the limit of comparisons, counting archived ones and those only some people can see. ' +
+          'Delete one you no longer need.',
+      );
     case 'too_many':
       return t('数量已达上限，归档的候选也计算在内。', 'You have reached the limit. Archived candidates count too.');
     case 'too_many_pictures':
       return t(`每个候选最多 ${PICTURE.candidate} 张图片。`, `A candidate takes up to ${PICTURE.candidate} pictures.`);
     case 'trip_full':
-      return t('这次旅行的图片空间已用完，请先删除不需要的图片。', 'This trip has used up its room for pictures. Remove some first.');
+      return t(
+        '这次旅行的图片空间已用完，只对部分人可见的对比也计算在内。请先删除不需要的图片。',
+        'This trip has used up its room for pictures, counting comparisons only some people can see. Remove some first.',
+      );
     case 'full':
       return t(
         `${manifest.name} 的存储空间已用完，请删除不需要的图片或对比。`,

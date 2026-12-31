@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import { Icon, notify } from './ui';
+import { copyText, Icon, notify } from './ui';
 import { bookmarkHref, bookmarkName, wordsOf } from './bookmark';
 import { t } from './i18n';
 import manifest from '../trek-plugin.json';
@@ -10,17 +10,6 @@ const reveal = ({ currentTarget }: SyntheticEvent<HTMLDetailsElement>) => curren
 // For whoever cannot drag the button: each step as the browser at hand names it.
 function ByHand({ href }: { href: string }) {
   const [copied, setCopied] = useState<boolean | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  function copy() {
-    const held = document.activeElement as HTMLElement | null;
-    const area = document.createElement('textarea');
-    area.value = href;
-    button.current!.after(area);
-    area.select();
-    setCopied(document.execCommand('copy'));
-    area.remove();
-    held?.focus({ preventScroll: true });
-  }
   const name = bookmarkName();
   const { bar, add, url } = wordsOf(navigator.userAgent);
   const steps = add
@@ -50,7 +39,11 @@ function ByHand({ href }: { href: string }) {
       <ol>
         <li>
           {t('点这里：', 'Click here: ')}
-          <button type="button" ref={button} className="trek-btn trek-btn--secondary" onClick={copy}>
+          <button
+            type="button"
+            className="trek-btn trek-btn--secondary"
+            onClick={({ currentTarget }) => setCopied(copyText(href, currentTarget))}
+          >
             {t('复制代码', 'Copy the code')}
           </button>{' '}
           <span role="status" className={copied === false ? 'bad' : ''}>

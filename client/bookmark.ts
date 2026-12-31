@@ -25,11 +25,12 @@ export const bookmarkHref = () => {
   return `javascript:${encodeURIComponent(code.replace(/\n/g, ''))}`;
 };
 
-// The bookmark under the one name it has everywhere. What it copies does not depend on that, so one installed under another goes on working.
+// The bookmark under the one name it has everywhere. What it copies does not depend on that, so one installed under another goes on
+// working.
 export const bookmarkName = () => t(`${manifest.name} 一键拾取`, `${manifest.name} Quick Pick`);
 
-// What a browser calls its bar, how to bring that up, and what adding a bookmark by hand is called there. Safari has no such entry. The words
-// are those of the browsers themselves, read 2026-12-30.
+// What a browser calls its bar, how to bring that up, and what adding a bookmark by hand is called there. Safari has no such entry. The
+// words are those of the browsers themselves, read 2026-12-30.
 export function wordsOf(userAgent: string) {
   const keys = t('Mac 按 ⌘⇧B，Windows 和 Linux 按 Ctrl+Shift+B', 'press ⌘⇧B on a Mac, or Ctrl+Shift+B on Windows and Linux');
   const words = (bar: string, add: string, url: string, show = keys) => ({ bar, add, url, hint: t(`${bar}没有显示？${show}。`, `No ${bar}? ${show[0].toUpperCase()}${show.slice(1)}.`) });

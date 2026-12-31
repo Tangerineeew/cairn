@@ -12,6 +12,7 @@ export type BookingType = {
   top: Words;
   example: Words;
   category: [icon: string, name: string];
+  hours?: { meals: boolean; booked: Words };
   pictures: Words[];
   criteria: {
     label: Words;
@@ -37,4 +38,3 @@ export function datesFit(type: BookingType, from: string | null, to: string | nu
 export function partsOf(moment: string | null): { date: string | null; time: string | null };
 export function momentOf(date: string | null, time: string | null): string | null;
 export function momentsFit(candidate: BookingTimes, comparison: Dates, day?: string | null): boolean;
-export function bookingTimes(candidate: BookingTimes, comparison: Dates, day?: string | null): BookingTimes;

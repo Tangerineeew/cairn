@@ -242,12 +242,12 @@ export function PictureField({
                     label={t(`${name}的更多操作`, `More for picture ${index + 1}`)}
                     icon="more"
                     items={[
-                      ...(index ? [{ label: t('设为封面', 'Make it the cover'), run: () => move(key, 0) }] : []),
-                      ...(index ? [{ label: t('前移', 'Move earlier'), run: () => move(key, index - 1) }] : []),
+                      ...(index ? [{ label: t('设为封面', 'Make it the cover'), icon: 'picture' as const, run: () => move(key, 0) }] : []),
+                      ...(index ? [{ label: t('前移', 'Move earlier'), icon: 'back' as const, run: () => move(key, index - 1) }] : []),
                       ...(index < tiles.length - 1
-                        ? [{ label: t('后移', 'Move later'), run: () => move(key, index + 1) }]
+                        ? [{ label: t('后移', 'Move later'), icon: 'next' as const, run: () => move(key, index + 1) }]
                         : []),
-                      { label: t('删除', 'Delete'), run: () => remove(key), tone: 'danger' },
+                      { label: t('删除', 'Delete'), icon: 'delete', run: () => remove(key), tone: 'danger' },
                     ]}
                   />
                 )}

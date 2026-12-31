@@ -4,13 +4,14 @@ import type { Sources } from './source';
 import { currenciesFrom, draftOf, linkProblem, problemOf, sourcesFrom, ValueInput, valueOf, type Problem } from './values';
 import { LinkReader, type Reading } from './link-reader';
 import { isLink, ledTo, type Shared } from './shared-place';
-import { PlaceField } from './place-field';
+import { PlaceField, type Kept } from './place-field';
+import { entriesOf, HoursField, hoursProblems, weekOf } from './hours';
 import { longest, runsOf } from './derive';
 import { fromDataUrl } from './image';
 import { imagesIn, PictureField, usePictures } from './picture-field';
 import { usePicture } from './pictures';
 import { post, type Candidate, type Comparison, type Criterion, type FoundPlace, type Rates, type ReadResult, type Value } from './api';
-import { LENGTHS } from '../shared/values.cjs';
+import { checkEmail, checkPhone, LENGTHS } from '../shared/values.cjs';
 import { asNumber, date, many, t, typedNumber } from './i18n';
 import { regionOf } from './regions';
 import { isMap, isShort, platformOf, siteOf } from '../shared/platforms.cjs';
@@ -23,6 +24,8 @@ type Texts = Record<
   | 'name'
   | 'website'
   | 'address'
+  | 'phone'
+  | 'email'
   | 'notes'
   | 'check_in'
   | 'check_in_end'
@@ -34,8 +37,8 @@ type Texts = Record<
   string
 >;
 // The fields as TREK has them, which puts a date and a time into one. As in its own form, an end without a date is on the first day.
-function sent({ name, website, address, notes, check_in, check_in_end, check_out, date, time, end_date, end_time }: Texts) {
-  const plain = { name, website, address, notes, check_in, check_in_end, check_out };
+function sent({ name, website, address, phone, email, notes, check_in, check_in_end, check_out, date, time, end_date, end_time }: Texts) {
+  const plain = { name, website, address, phone, email, notes, check_in, check_in_end, check_out };
   return {
     ...(Object.fromEntries(Object.entries(plain).map(([key, text]) => [key, text.trim() || null])) as Record<
       keyof typeof plain,
@@ -71,7 +74,7 @@ export function CandidateForm({
   // Not for one that is new or already archived.
   onArchive?: () => void;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: () => Promise<unknown>;
 }) {
   // What the form was opened with. It stays the same while it is filled in, whatever others change.
   const [comparison] = useState(live);
@@ -84,6 +87,8 @@ export function CandidateForm({
       name: candidate?.name ?? '',
       website: candidate?.website ?? '',
       address: candidate?.address ?? '',
+      phone: candidate?.phone ?? '',
+      email: candidate?.email ?? '',
       notes: candidate?.notes ?? '',
       check_in: candidate?.check_in ?? '',
       check_in_end: candidate?.check_in_end ?? '',
@@ -98,6 +103,7 @@ export function CandidateForm({
     drafts: Object.fromEntries(
       comparison.criteria.map((criterion) => [criterion.id, draft(criterion, candidate?.values[criterion.id])]),
     ),
+    hours: entriesOf(candidate?.opening_hours ?? null),
     // What came from a page: fields, and the `score` and `source` of a rating. What a person changes is theirs from then on.
     read: [] as string[],
   });
@@ -146,6 +152,8 @@ export function CandidateForm({
       { key: 'name', label: t('名称', 'Name'), fields: { name: page?.name ?? '' } },
       { key: 'address', label: t('地址', 'Address'), fields: { address: page?.address ?? '' } },
       { key: 'lat', label: t('坐标', 'Coordinates'), fields: { lat: degrees(page?.lat), lng: degrees(page?.lng) } },
+      { key: 'phone', label: t('电话', 'Phone'), fields: { phone: page?.phone ?? '' } },
+      { key: 'email', label: t('邮箱', 'Email'), fields: { email: page?.email ?? '' } },
       { key: 'website', label: t('链接', 'Link'), fields: { website: url } },
     ];
     if (rated && rating) {
@@ -173,6 +181,7 @@ export function CandidateForm({
   };
   function take(parts: Part[]) {
     setForm((old) => ({
+      ...old,
       fields: Object.assign({ ...old.fields }, ...parts.map((part) => part.fields)),
       drafts: parts.reduce((all, { of, draft }) => (of ? { ...all, [of]: { ...all[of], ...draft } } : all), old.drafts),
       read: [...new Set([...old.read, ...parts.flatMap(({ key, fields: names }) => (names ? Object.keys(names) : [key]))])],
@@ -205,6 +214,9 @@ export function CandidateForm({
       [t('坐标', 'Coordinates'), page?.lat != null],
       ...(rated ? [[criterionName(rated), page?.rating] as [string, unknown]] : []),
       [t('图片', 'Pictures'), page?.image],
+      // Few have these, so nobody is told where they are missing.
+      ...(page?.phone ? [[t('电话', 'Phone'), true] as [string, unknown]] : []),
+      ...(page?.email ? [[t('邮箱', 'Email'), true] as [string, unknown]] : []),
     ];
     const count = read.filter(([, value]) => value).length;
     // Only what is still to be filled in is worth a word.
@@ -309,7 +321,7 @@ export function CandidateForm({
             ...(old.read.includes(`${id}:source`) && { source: '' }),
           },
         ]);
-        return { fields: { ...old.fields, ...cleared }, drafts: Object.fromEntries(emptied), read: [] };
+        return { ...old, fields: { ...old.fields, ...cleared }, drafts: Object.fromEntries(emptied), read: [] };
       }),
     );
     // The link and its site are known whatever comes of the page.
@@ -337,12 +349,28 @@ export function CandidateForm({
     take(pageParts(fields.website.trim()).filter((part) => part.of && (isGap(part) || form.read.includes(part.key))));
   }
 
-  // The place is what was searched for, so it goes in as it is; the name only where there is none.
-  // An address that was shared is that of the place itself, so it stays until told otherwise; the answer is whether it did.
-  function settle({ name, address, lat, lng }: FoundPlace) {
-    const keeps = !!sought && !!address && !!fields.address.trim() && address !== fields.address.trim();
-    change({ lat: degrees(lat), lng: degrees(lng), ...(address && !keeps && { address }), ...(!fields.name.trim() && { name }) });
-    return keeps;
+  // The place is what was searched for, so it goes in as it is; the name only where there is none. What somebody wrote or shared stays
+  // until told otherwise, which is the answer: an address that was shared is that of the place itself, and so is any phone or email but
+  // those of the place chosen before.
+  const picked = useRef({ phone: '', email: '' });
+  function settle({ name, address, lat, lng, phone, email }: FoundPlace) {
+    const kept: Kept = {};
+    if (sought && address && fields.address.trim() && address !== fields.address.trim()) kept.address = address;
+    const contact: Partial<typeof picked.current> = {};
+    for (const [part, text] of Object.entries({ phone, email }) as ['phone' | 'email', string][]) {
+      const mine = fields[part].trim();
+      if (!mine || mine === picked.current[part]) contact[part] = text;
+      else if (text && text !== mine) kept[part] = text;
+    }
+    picked.current = { phone, email };
+    change({
+      lat: degrees(lat),
+      lng: degrees(lng),
+      ...(address && !kept.address && { address }),
+      ...(!fields.name.trim() && { name }),
+      ...contact,
+    });
+    return kept;
   }
 
   // Pictures may be pasted or dropped anywhere on the form.
@@ -358,6 +386,9 @@ export function CandidateForm({
     if (!fields.name.trim()) found.name = t('请填写名称', 'Give it a name');
     const badLink = fields.website.trim() && linkProblem(fields.website);
     if (badLink) found.website = badLink;
+    if (fields.phone.trim() && !checkPhone(fields.phone)) found.phone = t(`最多 ${LENGTHS.phone} 个字符`, `At most ${LENGTHS.phone} characters`);
+    if (fields.email.trim() && !checkEmail(fields.email))
+      found.email = t('请填写完整的邮箱，例如 name@example.com', 'Write all of it, for example name@example.com');
     if (fields.lat.trim() || fields.lng.trim())
       for (const [name, most] of [['lat', 90], ['lng', 180]] as const)
         if (Math.abs(asNumber(fields[name]) ?? Infinity) > most)
@@ -374,6 +405,7 @@ export function CandidateForm({
         ? t('须晚于开始时间，跨夜时请填写结束日期', 'After the start. Overnight, add an end date')
         : t('结束日期不能早于开始日期', 'The end cannot be before the start');
     }
+    if (booking.hours) Object.assign(found, hoursProblems(form.hours));
     const bad: Record<string, Problem> = {};
     for (const criterion of comparison.criteria.filter(isChanged)) {
       const problem = problemOf(criterion, drafts[criterion.id], booking, form.read.includes(`${criterion.id}:source`));
@@ -386,6 +418,7 @@ export function CandidateForm({
   }
 
   const isChanged = ({ id }: Criterion) => JSON.stringify(drafts[id]) !== JSON.stringify(first.drafts[id]);
+  const hoursChanged = JSON.stringify(weekOf(form.hours)) !== JSON.stringify(weekOf(first.hours));
   // Only what changed is sent, so someone else's edit to another field survives. The answer names what no longer has a place.
   async function saveFields() {
     const id = saved.current;
@@ -405,6 +438,7 @@ export function CandidateForm({
       if (!id || mine[name] !== before[name]) body[name] = mine[name];
     if (!id || fields.lat !== first.fields.lat || fields.lng !== first.fields.lng)
       Object.assign(body, { lat: asNumber(fields.lat), lng: asNumber(fields.lng) });
+    if (hoursChanged) body.opening_hours = weekOf(form.hours);
     if (id && !Object.keys(body).length && !Object.keys(values).length) return placeless([]);
     const answer = await post<{ id: string; unsaved: string[] }>('save-candidate', trip, {
       ...(id ? { id } : { comparison_id: comparison.id }),
@@ -439,10 +473,12 @@ export function CandidateForm({
       await onSaved();
     });
 
+  // Beside opening hours, the time it is booked for says so.
+  const booked = booking.hours && said(booking.hours.booked);
   const times: [keyof Fields, string][] = booking.stay
     ? stayClocks()
     : [
-        ['time', t('开始时间', 'Start time')],
+        ['time', booked ? t(`${booked}时间`, `${booked} time`) : t('开始时间', 'Start time')],
         ['end_time', t('结束时间', 'End time')],
       ];
   const inputOf = (criterion: Criterion) => (
@@ -454,7 +490,6 @@ export function CandidateForm({
       currencies={currencies}
       sources={sources}
       near={comparison.date_from ?? undefined}
-      needed={criterion === price && !drafts[criterion.id].amount}
       problem={unfit[criterion.id]}
       onChange={(typed) =>
         setForm((old) => ({
@@ -499,7 +534,7 @@ export function CandidateForm({
         error: problems.name,
         first: !candidate,
       }}
-      guard={JSON.stringify([fields, drafts]) !== JSON.stringify([first.fields, first.drafts]) || pictures.changed}
+      guard={hoursChanged || JSON.stringify([fields, drafts]) !== JSON.stringify([first.fields, first.drafts]) || pictures.changed}
       busy={reading || pictures.reading}
       saving={busy}
       extra={busy && uploading > 0 && t(`正在上传图片，还剩 ${uploading} 张`, `Sending pictures, ${uploading} to go`)}
@@ -543,13 +578,26 @@ export function CandidateForm({
         />
         <PictureField {...{ trip, comparison, pictures, busy }} onRetry={(key) => void retry(key)} />
         <Section icon="clock" title={t('时间', 'Times')} part="times">
-          <div className="row">
+          {booking.hours && (
+            <HoursField
+              entries={form.hours}
+              meals={booking.hours.meals}
+              problems={problems}
+              onChange={(hours) => setForm((old) => ({ ...old, hours }))}
+            />
+          )}
+          <div className={booking.hours ? 'row apart' : 'row'}>
             {!booking.stay && (
               <Dates
                 trip={days}
                 near={comparison.date_from ?? undefined}
                 ends={[
-                  { label: t('日期', 'Date'), value: fields.date, wrong: problems.date, onChange: (day) => put('date', day) },
+                  {
+                    label: booked ? t(`${booked}日期`, `${booked} date`) : t('日期', 'Date'),
+                    value: fields.date,
+                    wrong: problems.date,
+                    onChange: (day) => put('date', day),
+                  },
                   {
                     label: t('结束日期', 'End date'),
                     value: fields.end_date,

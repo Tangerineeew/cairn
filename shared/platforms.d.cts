@@ -1,12 +1,12 @@
 import type { BookingTypeId, Words } from './booking-types.cjs';
-export type Region = 'CN' | 'JP' | 'KR';
+export type Region = 'CN' | 'JP' | 'KR' | 'CN-TW' | 'CN-HK';
 export type Platform = {
   id: string;
   name: [string, string, ...string[]];
   links: string[];
   maps?: true | string[];
   short?: string;
-  region?: Region;
+  region?: Region | 'none';
   types: BookingTypeId[];
   logo?: 'plain' | 'plate';
 };

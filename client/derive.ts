@@ -1,9 +1,11 @@
 import { sourceKey } from './platforms';
 import { AUTO, isShared } from '../shared/lines.cjs';
+import { t } from './i18n';
 import type { Basis, Candidate, Comparison, Criterion, Member, Money, Rates, RatingValue, Stay, Value } from './api';
 
 export type Reason = 'dates' | 'guests' | 'rooms' | 'tax' | 'rate';
-export type Verdict = { best: boolean; reasons: Reason[]; converted: number | null };
+// Of a price also whether it may be compared at all, and what it counts as when it is sorted, which is null without a rate.
+export type Verdict = { best: boolean; reasons: Reason[]; converted: number | null; fair?: boolean; worth?: number | null };
 
 // Archived candidates keep their data but take no part in prices, order or who still has to score.
 export const unarchived = (candidates: Candidate[]) => candidates.filter(({ archived_at: at }) => !at);
@@ -128,6 +130,8 @@ function judgePrices(criterion: Criterion, comparison: Comparison, rates: Rates)
         best: best.has(id),
         reasons: criterion.better ? reasons : [],
         converted: price.currency === rates.base ? null : converted,
+        fair: !reasons.length,
+        worth: shared ? price.amount : converted,
       },
     ]),
   );
@@ -197,6 +201,13 @@ export function leader(candidates: Candidate[], members: Member[]) {
 
 export const undecided = (candidate: Candidate, members: Member[]) =>
   members.filter(({ id }) => !candidate.opinions.some((opinion) => opinion.user_id === id));
+
+// Whoever did something, by the name they have in the trip.
+export const memberName = (members: Member[], by: number | null) =>
+  members.find(({ id }) => id === by)?.name ?? t('已离开的成员', 'A former member');
+
+// The candidates a comparison was decided for. One that was only added as a place, once it was archived, is none of them.
+export const chosenOf = (candidates: Candidate[]) => candidates.filter(({ chosen }) => chosen);
 
 // Members who still have a candidate to score.
 export const waiting = (candidates: Candidate[], members: Member[]) =>

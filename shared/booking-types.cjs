@@ -8,13 +8,13 @@
 //   top       what a score of 10 means
 //   example   a name for a comparison
 //   category  the place category TREK comes with that fits, by icon and name
+//   hours     that it has opening hours, with lunch and dinner apart if it serves `meals`, and what the time it is booked for is called
 //   criteria  what a new comparison starts from; `icon` is one of those in client/criterion-icons.ts
 //   pictures  what its pictures usually show; the types without any take whatever is typed
 const criterion = (zh, en, type, more = {}) => ({ label: [zh, en], type, ...more });
 const RATING = criterion('评分', 'Rating', 'rating', { better: 'high', icon: 'star' });
 // Not the address, which every candidate has a field for.
 const ACCESS = criterion('交通', 'Getting there', 'text', { icon: 'train' });
-const HOURS = criterion('营业时间', 'Opening hours', 'text', { icon: 'clock' });
 const DURATION = criterion('时长', 'Duration', 'text', { icon: 'hourglass' });
 const CANCELLATION = criterion('免费取消截止', 'Free cancellation until', 'date', { icon: 'cancellation' });
 const PER_PERSON = criterion('每人价格', 'Price per person', 'money', { better: 'low', basis: 'person' });
@@ -111,6 +111,7 @@ const BOOKING_TYPES = [
     top: ['非常想吃', 'Really want to eat'],
     example: ['最后一晚的晚餐', 'last dinner'],
     category: ['🍽️', 'Restaurant'],
+    hours: { meals: true, booked: ['预约', 'Reservation'] },
     pictures: [
       ['菜品', 'Dishes'],
       ['菜单', 'Menu'],
@@ -123,13 +124,12 @@ const BOOKING_TYPES = [
       criterion('支付方法', 'Payment', 'tags', {
         icon: 'card',
         options: [
+          ['移动支付/电子钱包', 'Mobile payment / e-wallet'],
+          ['银行卡', 'Bank card'],
           ['现金', 'Cash'],
-          ['信用卡', 'Credit card'],
-          ['交通卡', 'Transit card'],
-          ['扫码支付', 'QR payment'],
+          ['交通系预付卡', 'Prepaid transit card'],
         ],
       }),
-      HOURS,
       criterion('预约', 'Reservation', 'choice', {
         icon: 'booking',
         options: [
@@ -185,11 +185,11 @@ const BOOKING_TYPES = [
     top: ['非常合适', 'A perfect fit'],
     example: ['老城附近停车', 'near the old town'],
     category: ['🚌', 'Transport'],
+    hours: { meals: false, booked: ['停车', 'Parking'] },
     pictures: [],
     criteria: [
       TOTAL,
       criterion('步行时间（分钟）', 'Walk (minutes)', 'number', { better: 'low', icon: 'footprints' }),
-      HOURS,
       criterion('车辆限制', 'Vehicle limits', 'text', { icon: 'car' }),
       criterion('可预约', 'Can be reserved', 'bool', { icon: 'booking' }),
     ],
@@ -209,10 +209,20 @@ const BOOKING_TYPES = [
   },
 ];
 
-// Every criterion a comparison may have started from, today's first. The rest was offered until 2026-12-29 and is still stored, in the
+// Every criterion a comparison may have started from, today's first. The rest was offered until 2026-12-31 and is still stored, in the
 // language of whoever made the comparison. Goes once `SELECT DISTINCT label FROM criteria` finds none of it in any installation.
 const BUILT_IN = [
   ...BOOKING_TYPES.flatMap(({ criteria }) => criteria),
+  criterion('营业时间', 'Opening hours', 'text', { icon: 'clock' }),
+  criterion('支付方法', 'Payment', 'tags', {
+    icon: 'card',
+    options: [
+      ['现金', 'Cash'],
+      ['信用卡', 'Credit card'],
+      ['交通卡', 'Transit card'],
+      ['扫码支付', 'QR payment'],
+    ],
+  }),
   // One with a value that is no whole number of stars stays a number.
   criterion('星级', 'Stars', 'number'),
   criterion('房型和床', 'Room and beds', 'text', { icon: 'bed' }),

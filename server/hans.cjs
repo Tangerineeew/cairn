@@ -43,5 +43,7 @@ const SIMPLIFIED =
 const PAIRS = new Map([...TRADITIONAL].map((character, index) => [character, SIMPLIFIED[index]]));
 
 const simplified = (text) => text.replace(/\p{Script=Han}/gu, (character) => PAIRS.get(character) ?? character);
+// Letters and digits only, in one script and one case.
+const plain = (text) => simplified(text.normalize('NFKC').toLowerCase()).replace(/[^\p{L}\p{N}]/gu, '');
 
-module.exports = { simplified };
+module.exports = { simplified, plain };

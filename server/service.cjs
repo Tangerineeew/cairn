@@ -2,23 +2,27 @@
 
 const { randomUUID } = require('node:crypto');
 const { Problem, fail, valid, maybe, now } = require('./common.cjs');
-const { openTrip, comparisonOf, candidateOf, showsEdit, requireEdit, canBook, roster, refused } = require('./access.cjs');
-const { one, insert, insertInto, update, removeCandidates, removeComparisons } = require('./store.cjs');
+const { openTrip, visible, comparisonOf, candidateOf, showsEdit, requireEdit, canBook, roster, refused } = require('./access.cjs');
+const { one, idsIn, isFor, insert, insertInto, update, removeCandidates, removeComparisons } = require('./store.cjs');
 const { platformOf, readLink } = require('./links.cjs');
 const { searchPlaces } = require('./places.cjs');
 const { thumbs, picture, addPicture, addPart, savePictures } = require('./pictures.cjs');
-const { standing, writeToTrip } = require('./trip-write.cjs');
+const { standing, isChosen, placesFor, daysFor, writeToTrip } = require('./trip-write.cjs');
+const { startWith, changeOf } = require('./travelers.cjs');
 const {
   TYPES,
   SELECTABLE,
   RANKED,
   LENGTHS,
   OPTIONS,
+  SORTS,
   string,
   finite,
   whole,
   isDate,
   isHttp,
+  checkPhone,
+  checkEmail,
   checkValue,
   carried,
 } = require('../shared/values.cjs');
@@ -34,6 +38,7 @@ const {
   partsOf,
 } = require('../shared/booking-types.cjs');
 const { AUTO, isLine, settled } = require('../shared/lines.cjs');
+const { checkWeek } = require('../shared/hours.cjs');
 
 const MAX = { comparisons: 50, candidates: 40, criteria: 40 };
 
@@ -77,12 +82,28 @@ const inLines = (criteria) => settled(criteria, ({ id }) => id);
 
 // Everything the tab shows, in as few host calls as possible: TREK allows a plugin 20 a second, shared by everyone using it.
 async function state({ ctx, trip, user, input }) {
-  const [comparisons, members, edit] = await Promise.all([
-    ctx.db.query('SELECT * FROM comparisons WHERE trip_id = ? ORDER BY created_at, id', trip.id),
+  // The first picture of a candidate, which is its cover.
+  const cover =
+    '(SELECT id FROM images WHERE candidate_id = candidates.id AND ready = 1 ORDER BY position, created_at, id LIMIT 1) AS cover';
+  const hanging = (of) => `SELECT ${of} JOIN comparisons ON comparisons.id = comparison_id WHERE trip_id = ? ORDER BY candidates.position`;
+  const [{ results }, members, edit] = await Promise.all([
+    ctx.db.tx(
+      [
+        'SELECT * FROM comparisons WHERE trip_id = ? ORDER BY created_at, id',
+        hanging(`candidates.id, comparison_id, name, archived_at, ${cover} FROM candidates`),
+        hanging('trip_writes.* FROM trip_writes JOIN candidates ON candidates.id = candidate_id'),
+      ].map((sql) => ({ sql, args: [trip.id] })),
+    ),
     roster(ctx, trip),
     showsEdit(ctx, trip, user),
   ]);
-  const open = comparisons.find(({ id }) => id === input.id) ?? comparisons.at(-1);
+  const [all, candidates, writes] = results.map(({ rows }) => rows);
+  const comparisons = await visible(ctx, trip, user, all);
+  const inTrip = await standing(ctx, trip, writes);
+  const chosen = new Map(writes.filter((write) => isChosen(write, inTrip)).map((write) => [write.candidate_id, write.done_at]));
+  const placed = new Map(writes.map((write) => [write.candidate_id, write.place_id]));
+  // One that is archived only opens when it is asked for.
+  const open = comparisons.find(({ id }) => id === input.id) ?? comparisons.findLast(({ filed_at: at }) => !at);
   return {
     me: user.id,
     can_edit: edit,
@@ -93,15 +114,27 @@ async function state({ ctx, trip, user, input }) {
       end: trip.end_date ?? null,
       currency: currencyOf(trip),
     },
-    comparisons: comparisons.map(({ id, title, type }) => ({ id, title, type })),
-    comparison: open ? await details(ctx, trip, open) : null,
+    comparisons: comparisons.map((comparison) => {
+      const { id, title, type, date_from, date_to, filed_at, filed_by } = comparison;
+      const own = candidates.filter(({ comparison_id: of }) => of === id);
+      const pictured = own.filter((one) => one.cover && !one.archived_at);
+      return {
+        ...{ id, title, type, date_from, date_to, filed_at, filed_by },
+        travelers: idsIn(comparison),
+        // What it is found by.
+        candidates: own.map(({ name }) => name),
+        // The one that was chosen stands for all of them, or else the first that has a picture.
+        cover: (pictured.find((one) => chosen.has(one.id)) ?? pictured[0])?.cover ?? null,
+      };
+    }),
+    comparison: open ? await details(ctx, open, { user, inTrip, chosen, placed }) : null,
   };
 }
 
-async function details(ctx, trip, comparison) {
+async function details(ctx, comparison, { user, inTrip, chosen, placed }) {
   const of = (table) =>
     `SELECT ${table}.* FROM ${table} JOIN candidates ON candidates.id = ${table}.candidate_id WHERE candidates.comparison_id = ?`;
-  const [criteria, candidates, pictures, cells, opinions, writes] = (
+  const [criteria, candidates, pictures, cells, opinions, placings, sorts] = (
     await ctx.db.tx(
       [
         'SELECT * FROM criteria WHERE comparison_id = ? ORDER BY position',
@@ -110,18 +143,32 @@ async function details(ctx, trip, comparison) {
           WHERE comparison_id = ? AND ready = 1 ORDER BY images.position, images.created_at, images.id`,
         of('cells'),
         of('opinions'),
-        of('trip_writes'),
-      ].map((sql) => ({ sql, args: [comparison.id] })),
+      ]
+        .map((sql) => ({ sql, args: [comparison.id] }))
+        // Of nobody but whoever asks.
+        .concat(
+          [
+            `${of('placings')} AND user_id = ? ORDER BY placings.position`,
+            'SELECT * FROM sorts WHERE comparison_id = ? AND user_id = ?',
+          ].map(
+            (sql) => ({ sql, args: [comparison.id, user.id] }),
+          ),
+        ),
     )
   ).results.map(({ rows }) => rows);
-  const inTrip = await standing(ctx, trip, writes);
   const byCandidate = (rows, id) => rows.filter((row) => row.candidate_id === id);
   return {
     ...comparison,
+    travelers: idsIn(comparison),
+    sort: sorts[0] ? { by: sorts[0].sorted_by, down: !!sorts[0].down, ids: placings.map(({ candidate_id: id }) => id) } : null,
     criteria: criteria.map(criterionRow),
     candidates: candidates.map((candidate) => ({
       ...candidate,
+      opening_hours: JSON.parse(candidate.opening_hours),
       in_trip: inTrip.get(candidate.id) ?? 'none',
+      chosen: chosen.has(candidate.id),
+      added_at: chosen.get(candidate.id) ?? null,
+      place_id: inTrip.get(candidate.id) === 'done' ? placed.get(candidate.id) : null,
       // The first one is the cover.
       pictures: byCandidate(pictures, candidate.id).map(({ candidate_id: _, label, ...one }) => ({
         ...one,
@@ -152,17 +199,26 @@ async function saveComparison({ ctx, trip, user, input }) {
     rooms: asked('rooms', (count) => whole(count, 1, 99)),
   };
   if (input.id) {
-    const { id } = await comparisonOf(ctx, trip, input.id);
-    const { results } = await ctx.db.tx([update('comparisons', id, fields), ...(await criteriaOps(ctx, id, input))]);
+    const { id } = await comparisonOf(ctx, trip, user, input.id);
+    const travelers = 'travelers' in input ? await changeOf(ctx, trip, id, input) : null;
+    // As many as go, unless another number was typed: somebody else may have changed who goes meanwhile.
+    if (travelers && fields.guests === travelers.asked) fields.guests = travelers.count;
+    const { results } = await ctx.db.tx([
+      update('comparisons', id, fields),
+      ...(travelers ? [travelers.op] : []),
+      ...(await criteriaOps(ctx, id, input)),
+    ]);
     if (!results[0].changes) fail(404, 'gone', 'comparison');
     return { id };
   }
   const { count } = await one(ctx, 'SELECT COUNT(*) AS count FROM comparisons WHERE trip_id = ?', trip.id);
   const criteria = Array.isArray(input.criteria) ? input.criteria : [];
-  if (count >= MAX.comparisons || criteria.length > MAX.criteria) fail(400, 'too_many', 'comparisons');
+  if (count >= MAX.comparisons) fail(400, 'too_many_comparisons', 'comparisons');
+  if (criteria.length > MAX.criteria) fail(400, 'too_many', 'criteria');
+  const travelers = await startWith(ctx, trip, user, input.travelers ?? null);
   const id = randomUUID();
   await ctx.db.tx([
-    insert('comparisons', { id, trip_id: trip.id, ...fields, created_by: user.id, created_at: now() }),
+    insert('comparisons', { id, trip_id: trip.id, ...fields, travelers, created_by: user.id, created_at: now() }),
     ...inLines(criteria.map((criterion) => ({ id: randomUUID(), ...criterionFields(criterion), line: lineOf(criterion) }))).map(
       (criterion, position) => insert('criteria', { comparison_id: id, ...criterion, position }),
     ),
@@ -170,9 +226,53 @@ async function saveComparison({ ctx, trip, user, input }) {
   return { id };
 }
 
-async function deleteComparison({ ctx, trip, input }) {
-  const { id } = await comparisonOf(ctx, trip, input.id);
+async function deleteComparison({ ctx, trip, user, input }) {
+  const { id } = await comparisonOf(ctx, trip, user, input.id);
   await ctx.db.tx(removeComparisons('id = ?', id));
+  return { id };
+}
+
+// The answer says how it stands now. Whoever archived it first stays on record.
+async function fileComparison({ ctx, trip, user, input }, where, filing) {
+  const { id } = await comparisonOf(ctx, trip, user, input.id);
+  const { sql, args } = update('comparisons', id, filing);
+  const { results } = await ctx.db.tx([
+    { sql: `${sql} AND filed_at IS ${where}`, args },
+    { sql: 'SELECT id, filed_at, filed_by FROM comparisons WHERE id = ?', args: [id] },
+  ]);
+  return results[1].rows[0] ?? fail(404, 'gone', 'comparison');
+}
+const archiveComparison = (request) => fileComparison(request, 'NULL', { filed_at: now(), filed_by: request.user.id });
+const restoreComparison = (request) => fileComparison(request, 'NOT NULL', { filed_at: null, filed_by: null });
+
+// How one member looks at a comparison, which nobody else sees. `ids` is their own order, and without one the last they made stays.
+async function saveSort({ ctx, trip, user, input }) {
+  const { id } = await comparisonOf(ctx, trip, user, input.comparison_id);
+  const by = SORTS.includes(input.by) ? input.by : fail(400, 'invalid', 'sort');
+  const ids = input.ids ?? [];
+  if (!Array.isArray(ids) || ids.length > MAX.candidates || new Set(ids).size < ids.length) fail(400, 'invalid', 'ids');
+  const { sql, args } = insertInto('comparisons', id, 'sorts', {
+    comparison_id: id,
+    user_id: user.id,
+    sorted_by: by,
+    down: input.down === true ? 1 : 0,
+  });
+  await ctx.db.tx([
+    { sql: `${sql} ON CONFLICT (comparison_id, user_id) DO UPDATE SET sorted_by = excluded.sorted_by, down = excluded.down`, args },
+    ...(ids.length
+      ? [
+          {
+            sql: 'DELETE FROM placings WHERE user_id = ? AND candidate_id IN (SELECT id FROM candidates WHERE comparison_id = ?)',
+            args: [user.id, id],
+          },
+          {
+            sql: `INSERT INTO placings (candidate_id, user_id, position) SELECT candidates.id, ?, key FROM json_each(?)
+              JOIN candidates ON candidates.id = value WHERE comparison_id = ?`,
+            args: [user.id, JSON.stringify(ids), id],
+          },
+        ]
+      : []),
+  ]);
   return { id };
 }
 
@@ -276,8 +376,8 @@ const addOptions = ({ id, type }, candidateId, added) => {
 // Only the fields that were sent change, so two people editing different parts do not undo each other. `unsaved` has the criteria whose
 // values were not written, as somebody deleted them or changed their type.
 async function saveCandidate({ ctx, trip, user, input }) {
-  const existing = input.id ? await candidateOf(ctx, trip, input.id) : null;
-  const comparison = existing ? null : await comparisonOf(ctx, trip, input.comparison_id);
+  const existing = input.id ? await candidateOf(ctx, trip, user, input.id) : null;
+  const comparison = existing ? null : await comparisonOf(ctx, trip, user, input.comparison_id);
   const comparisonId = existing?.comparison_id ?? comparison.id;
   const id = existing?.id ?? randomUUID();
   const fields = {};
@@ -288,9 +388,13 @@ async function saveCandidate({ ctx, trip, user, input }) {
   take('website', (link) => (string(link, LENGTHS.url) && isHttp(link) ? link.trim() : undefined));
   if ('website' in fields) fields.site = fields.website && platformOf(fields.website).site.slice(0, LENGTHS.source);
   take('address', (address) => string(address, LENGTHS.address));
+  take('phone', checkPhone);
+  take('email', checkEmail);
   take('notes', (notes) => string(notes, LENGTHS.notes));
   for (const name of STAY_TIMES) take(name, clock);
   for (const name of BOOKING_TIMES) take(name, moment);
+  take('opening_hours', checkWeek);
+  if (fields.opening_hours) fields.opening_hours = JSON.stringify(fields.opening_hours);
   const timed = BOOKING_TIMES.some((name) => name in input);
   if (timed && !momentsFit({ ...existing, ...fields }, existing ?? comparison)) fail(400, 'invalid', 'reservation_end_time');
   take('lat', (lat) => finite(lat, -90, 90));
@@ -355,8 +459,8 @@ async function cellOps(ctx, comparisonId, candidateId, values) {
   });
 }
 
-async function deleteCandidate({ ctx, trip, input }) {
-  const { id } = await candidateOf(ctx, trip, input.id);
+async function deleteCandidate({ ctx, trip, user, input }) {
+  const { id } = await candidateOf(ctx, trip, user, input.id);
   const { results } = await ctx.db.tx(removeCandidates('archived_at IS NOT NULL AND id = ?', id));
   if (!results.at(-1).changes) fail(409, 'not_archived', 'Archive the candidate first.');
   return { id };
@@ -364,15 +468,15 @@ async function deleteCandidate({ ctx, trip, input }) {
 
 // Archiving and restoring take a list, so a whole selection costs one request. What was deleted meanwhile is skipped, and the
 // answer says how each of the others stands now.
-async function filing({ ctx, trip, input }, change) {
+async function filing({ ctx, trip, user, input }, change) {
   const ids = Array.isArray(input.ids) ? [...new Set(input.ids.map(String))] : [];
   if (!ids.length || ids.length > MAX.candidates) fail(400, 'invalid', 'ids');
-  const known = `SELECT candidates.id, archived_at, archived_by, archive_reason FROM candidates
-    JOIN comparisons ON comparisons.id = comparison_id
-    WHERE trip_id = ? AND candidates.id IN (${ids.map(() => '?').join(', ')})`;
-  const found = await ctx.db.query(known, trip.id, ...ids);
+  const known = `SELECT candidates.id, travelers FROM candidates
+    JOIN comparisons ON comparisons.id = comparison_id WHERE trip_id = ? AND candidates.id IN (${marks(ids)})`;
+  const found = await visible(ctx, trip, user, await ctx.db.query(known, trip.id, ...ids));
   if (!found.length) fail(404, 'gone', 'candidate');
-  const { results } = await ctx.db.tx([...found.map(change), { sql: known, args: [trip.id, ...ids] }]);
+  const standing = `SELECT id, archived_at, archived_by, archive_reason FROM candidates WHERE id IN (${marks(found)})`;
+  const { results } = await ctx.db.tx([...found.map(change), { sql: standing, args: found.map(({ id }) => id) }]);
   return results.at(-1).rows;
 }
 
@@ -391,8 +495,8 @@ async function archive(request) {
 const restore = (request) =>
   filing(request, ({ id }) => update('candidates', id, { archived_at: null, archived_by: null, archive_reason: null }));
 
-async function explainArchive({ ctx, trip, input }) {
-  const { id } = await candidateOf(ctx, trip, input.id);
+async function explainArchive({ ctx, trip, user, input }) {
+  const { id } = await candidateOf(ctx, trip, user, input.id);
   const { changes } = await ctx.db.exec(
     'UPDATE candidates SET archive_reason = ? WHERE id = ? AND archived_at IS NOT NULL',
     archiveReason(input.reason),
@@ -404,7 +508,9 @@ async function explainArchive({ ctx, trip, input }) {
 
 // The score and the reason are saved apart, so changing one never sends back an old copy of the other.
 async function saveOpinion({ ctx, trip, user, input }) {
-  const { id } = await candidateOf(ctx, trip, input.candidate_id);
+  const candidate = await candidateOf(ctx, trip, user, input.candidate_id);
+  const { id } = candidate;
+  if (!isFor(candidate, user.id)) fail(403, 'not_traveler', 'This comparison is not for them.');
   if ('comment' in input) {
     const comment = maybe(input.comment, (text) => string(text, LENGTHS.reason), 'comment');
     const { changes } = await ctx.db.exec(
@@ -435,9 +541,9 @@ const read = ({ ctx, input }) =>
   readLink(valid(string(input.url, LENGTHS.url) && isHttp(input.url) ? input.url.trim() : undefined, 'url'), ctx.log);
 
 // Around the other candidates, or else around what the trip already has.
-async function search({ ctx, trip, input }) {
+async function search({ ctx, trip, user, input }) {
   const query = valid(string(input.query, LENGTHS.query), 'query');
-  const comparison = await comparisonOf(ctx, trip, input.comparison_id);
+  const comparison = await comparisonOf(ctx, trip, user, input.comparison_id);
   const candidates = await ctx.db.query(
     'SELECT lat, lng FROM candidates WHERE comparison_id = ? AND archived_at IS NULL AND lat IS NOT NULL',
     comparison.id,
@@ -446,37 +552,47 @@ async function search({ ctx, trip, input }) {
 }
 
 // What there is to choose from when a candidate is added to the trip.
-async function choices({ ctx, trip, user }) {
-  const [days, categories, book] = await Promise.all([
+async function choices({ ctx, trip, user, input }) {
+  const candidate = await candidateOf(ctx, trip, user, input.candidate_id);
+  const [days, book, at] = await Promise.all([
     ctx.trips.getDays(trip.id),
-    ctx.categories.list(),
     canBook(ctx, trip, user),
+    placesFor(ctx, trip, candidate),
   ]);
   return {
+    ...at,
     days: days.map(({ id, date, title, day_number: number }, index) => ({
       id,
       date: date ?? null,
       title: title ?? null,
       number: number ?? index + 1,
     })),
-    categories: categories.map(({ id, name, icon }) => ({ id, name, icon })),
+    booked: daysFor(candidate, days, true),
     can_book: book,
   };
 }
 
+// The categories belong to whoever runs this TREK, who may have renamed or deleted the ones it came with.
+function usualCategory({ category: [icon, english], name }, categories) {
+  const names = [english, ...name].map((word) => word.toLowerCase());
+  return (categories.find((one) => names.includes(one.name.toLowerCase())) ?? categories.find((one) => one.icon === icon))?.id ?? null;
+}
+
 async function select({ ctx, trip, user, input }) {
-  const candidate = await candidateOf(ctx, trip, input.candidate_id);
+  const candidate = await candidateOf(ctx, trip, user, input.candidate_id);
   const row = (name) => maybe(input[name], (id) => whole(id, 1, Number.MAX_SAFE_INTEGER), name);
   const plan = {
+    // One of the trip, or none for a new one.
+    place_id: row('place_id'),
     start_day_id: row('start_day_id'),
     end_day_id: row('end_day_id'),
-    category_id: row('category_id'),
-    notes: maybe(input.notes, (notes) => string(notes, LENGTHS.tripNotes), 'notes'),
+    category_id: usualCategory(bookingType(candidate.type), await ctx.categories.list()),
+    ...Object.fromEntries(
+      ['notes', 'booking_notes'].map((name) => [name, maybe(input[name], (notes) => string(notes, LENGTHS.tripNotes), name)]),
+    ),
+    choose: input.choose === true,
     book: input.book === true,
-    ...Object.fromEntries(STAY_TIMES.map((name) => [name, maybe(input[name], clock, name)])),
   };
-  if (plan.category_id && !(await ctx.categories.list()).some(({ id }) => id === plan.category_id))
-    fail(400, 'invalid', 'category_id');
   // Asked before anything is written, so a refusal leaves no half of it in the trip.
   if (plan.book && !(await canBook(ctx, trip, user))) fail(403, 'no_booking', 'This member may not edit bookings.');
   return writeToTrip(ctx, trip, user, candidate, plan);
@@ -497,6 +613,8 @@ const ACTIONS = {
   read: { edit: true, run: read },
   search: { edit: true, run: search },
   'save-comparison': { edit: true, changes: true, run: saveComparison },
+  'archive-comparison': { edit: true, changes: true, run: archiveComparison },
+  'restore-comparison': { edit: true, changes: true, run: restoreComparison },
   'delete-comparison': { edit: true, changes: true, run: deleteComparison },
   'save-candidate': { edit: true, changes: true, run: saveCandidate },
   'delete-candidate': { edit: true, changes: true, run: deleteCandidate },
@@ -508,6 +626,8 @@ const ACTIONS = {
   restore: { edit: true, changes: true, run: restore },
   'archive-reason': { edit: true, changes: true, run: explainArchive },
   opinion: { changes: true, run: saveOpinion },
+  // Nobody else has anything to load again.
+  sort: { run: saveSort },
   select: { edit: true, changes: true, run: select },
 };
 

@@ -5,7 +5,7 @@ import { date, t } from './i18n';
 import { CRITERION_ICONS, TYPE_ICONS } from './criterion-icons';
 import { SELECTABLE } from '../shared/values.cjs';
 import { AUTO } from '../shared/lines.cjs';
-import type { Candidate, Category, CriterionDraft } from './api';
+import type { Candidate, CriterionDraft } from './api';
 
 export const said = ([zh, en]: Words) => t(zh, en);
 
@@ -31,10 +31,11 @@ export function CriterionIcon({ criterion, typed }: { criterion: Named; typed?: 
 }
 export function optionName({ label, type, options }: Named & Pick<CriterionDraft, 'options'>, option: string) {
   if (!SELECTABLE.includes(type)) return option;
-  // Known by its name, or by two of its options once it has another one: a single `None` says too little.
-  const words = BUILT_IN.find(
+  // Known by its name, or by two of its options once it has another one: a single `None` says too little. One name may have had other
+  // options before.
+  const words = BUILT_IN.filter(
     (one) => one.options && (one.label.includes(label) || one.options.filter((pair) => pair.some((word) => options.includes(word))).length > 1),
-  )?.options!.find((pair) => pair.includes(option));
+  ).flatMap((one) => one.options!).find((pair) => pair.includes(option));
   return words ? said(words) : option;
 }
 
@@ -56,14 +57,6 @@ export const startingCriteria = ({ criteria }: BookingType): CriterionDraft[] =>
     line: AUTO,
   }));
 
-// The categories belong to whoever runs this TREK, who may have renamed or deleted the ones it came with.
-export function usualCategory({ category: [icon, english], name }: BookingType, categories: Category[]) {
-  const names = [english, ...name].map((word) => word.toLowerCase());
-  return (
-    categories.find((one) => names.includes(one.name.toLowerCase())) ?? categories.find((one) => one.icon === icon)
-  )?.id;
-}
-
 // The icon of a comparison, which opens the list of types.
 export const TypeMenu = ({ type, onChange }: { type: BookingType; onChange: (type: BookingType) => void }) => (
   <Menu
@@ -83,20 +76,19 @@ export const TypeMenu = ({ type, onChange }: { type: BookingType; onChange: (typ
   />
 );
 
-// The times of a candidate in one line, or nothing when it has none.
-export function timesText(candidate: Candidate, { stay }: BookingType) {
+// When a candidate is booked for, in one line, or nothing when it is not. Beside opening hours it says what it is.
+export function timesText(candidate: Candidate, { stay, hours }: BookingType) {
   if (!stay) {
     const [from, to] = [candidate.reservation_time, candidate.reservation_end_time].map(partsOf);
     const moment = (day: string | null, time: string | null) => [day && date(day), time].filter(Boolean).join(' ');
     // The day is named once when both are on it.
-    return [moment(from.date, from.time), moment(to.date === from.date ? null : to.date, to.time)]
-      .filter(Boolean)
-      .join(' – ');
+    const times = [moment(from.date, from.time), moment(to.date === from.date ? null : to.date, to.time)].filter(Boolean).join(' – ');
+    return times && hours ? `${said(hours.booked)} ${times}` : times;
   }
   const arrival = [candidate.check_in, candidate.check_in_end].filter(Boolean).join(' – ');
   return [
     arrival && t(`入住 ${arrival}`, `Check-in ${arrival}`),
-    candidate.check_out && t(`退房 ${candidate.check_out}`, `Check-out ${candidate.check_out}`),
+    candidate.check_out && t(`退房截止 ${candidate.check_out}`, `Check-out until ${candidate.check_out}`),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -104,7 +96,7 @@ export function timesText(candidate: Candidate, { stay }: BookingType) {
 export const stayClocks = (): ['check_in' | 'check_in_end' | 'check_out', string][] => [
   ['check_in', t('入住时间', 'Check-in time')],
   ['check_in_end', t('入住截止', 'Check-in until')],
-  ['check_out', t('退房时间', 'Check-out time')],
+  ['check_out', t('退房截止', 'Check-out until')],
 ];
 export const timesLabel = () => t('时间', 'Times');
 

@@ -30,7 +30,7 @@ function hurried(t) {
 const PICTURE = { headers: { 'content-type': 'image/jpeg' }, body: 'jpeg' };
 const JALAN = 'https://www.jalan.net/yad000000/';
 
-test('the manifest declares every readable host, and the key as a secret of the admin', () => {
+test('the manifest declares every host and the key', () => {
   assert.deepEqual(manifest.settings.map(({ key, scope, secret, required }) => [key, scope, secret, required]), [['amap_key', 'instance', true, undefined]]);
   const hosts = [...new Set([HOST, 'restapi.amap.com', 'maps.app.goo.gl', 'surl.amap.com', ...PLATFORMS.flatMap((platform) => [...platform.hosts, ...platform.images])])].sort();
   assert.deepEqual([...manifest.egress].sort(), hosts);
@@ -108,6 +108,43 @@ test('a link names its platform, and only a map is a map', () => {
     ['https://naver.me/a', 'NAVER', true],
     ['https://m.place.naver.com/place/1', 'NAVER', true],
     ['https://booking.naver.com/a', 'NAVER'],
+    ['https://www.hoteis.com/ho100/', 'Hotels.com'],
+    ['https://www.vrbo.com/100', 'Vrbo'],
+    ['https://www.stayz.com.au/holiday-rental/p100', 'Vrbo'],
+    ['https://notvrbo.com/100', 'notvrbo.com'],
+    ['https://vrbo.com.example.org/100', 'vrbo.com.example.org'],
+    ['https://www.opentable.co.uk/r/a', 'OpenTable'],
+    ['https://www.opentable.com.au/r/a', 'OpenTable'],
+    ['https://myopentable.com/r/a', 'myopentable.com'],
+    ['https://www.thefork.fr/restaurant/a-r1', 'TheFork'],
+    ['https://travel.yahoo.co.jp/00000001/', 'Yahoo! Travel'],
+    ['https://paypaygourmet.yahoo.co.jp/place/a', 'PayPay Gourmet'],
+    ['https://map.yahoo.co.jp/v3/place/a', 'map.yahoo.co.jp'],
+    ['https://www.yahoo.co.jp/travel', 'yahoo.co.jp'],
+    ['https://restaurant.ikyu.com/100000', 'Ikyu'],
+    ['https://www.hotpepper.jp/strJ000000000/', 'Hot Pepper'],
+    ['https://beauty.hotpepper.jp/slnH000000000/', 'beauty.hotpepper.jp'],
+    ['https://r.gnavi.co.jp/a000000/', 'Rakuten Gurunavi'],
+    ['https://www.tablecheck.com/ja/shops/a/reserve', 'TableCheck'],
+    ['https://app.catchtable.co.kr/ct/shop/a', 'CatchTable'],
+    ['https://inline.app/booking/a/b', 'inline'],
+    ['https://www.openrice.com/zh/hongkong/r-a-r1', 'OpenRice'],
+    ['https://guide.michelin.com/jp/ja/a/restaurant/b', 'Michelin Guide'],
+    ['https://www.michelin.com/', 'michelin.com'],
+    ['https://www.exploretock.com/a', 'Resy'],
+    ['https://www.omakaseje.com/restaurants/a', 'OMAKASE'],
+    ['https://reservation.dish.co/widget/a', 'DISH Reservation'],
+    ['https://www.dishcult.com/restaurant/a', 'ResDiary'],
+    ['https://www.zomato.com/a/b', 'District'],
+    ['https://www.swiggy.com/dineout/a/b', 'Swiggy Dineout'],
+    ['https://www.swiggy.com/restaurants/a-1/dineout', 'Swiggy Dineout'],
+    ['https://www.swiggy.com/restaurants/a-1', 'swiggy.com'],
+    ['https://www.swiggy.com/dineouts', 'swiggy.com'],
+    ['https://travel.yandex.ru/hotels/a/b/', 'Yandex Travel'],
+    ['https://yandex.ru/maps/a', 'yandex.ru'],
+    ['https://www.wego.co.in/hotels', 'Wego'],
+    ['https://www.despegar.com.ar/hoteles', 'Despegar'],
+    ['https://www.firsttable.co.nz/restaurants/a', 'First Table'],
   ]) {
     assert.equal(siteOf(link)[1], name, link);
     assert.equal(isMap(link), map, link);
@@ -120,8 +157,15 @@ test('every row of the platforms is complete', () => {
   const words = SITES.flatMap(({ name, links }) => [...new Set([...name, ...links].map((word) => word.normalize('NFKC').toLowerCase()))]);
   assert.equal(new Set(words).size, words.length, 'no name or link stands for two');
   const types = BOOKING_TYPES.map(({ id }) => id);
-  for (const { id, name, links, types: suited } of SITES)
+  for (const { id, name, links, types: suited } of SITES) {
     assert.ok(name.length > 1 && links.length && suited.length && suited.every((type) => types.includes(type)), id);
+    for (const link of links) {
+      const address = link.replace('*', 'com').replace('*', 'a').replace(/^([^/]+)$/, '$1/');
+      for (const own of [address, `m.${address}`]) assert.equal(siteOf(`https://${own}`)[1], name[1], own);
+      for (const other of [`not${address}`, address.replace('/', '.example.org/')])
+        assert.notEqual(siteOf(`https://${other}`)[1], name[1], other);
+    }
+  }
 });
 
 test('private addresses are recognised in every notation', async (t) => {
@@ -195,7 +239,7 @@ test("a read stays on the platform's public hosts", async (t) => {
   });
 });
 
-test('a short link of a map is asked once where it leads, and nothing is asked there', async (t) => {
+test('a short link of a map is asked once', async (t) => {
   const [google, amap] = ['https://maps.app.goo.gl/AbCd1234', 'https://surl.amap.com/AbCd1234'];
   const place = 'https://www.google.com/maps/place/River+Inn/@42.0,140.0,8z/data=!4m2!3d43.13!4d141.46?entry=tts';
   const wb = 'http://wb.amap.com/?p=B000000000%2C25.02%2C103.65%2C%E6%B2%B3%E8%BE%B9%E5%A1%94&src=pc_share';
@@ -253,9 +297,10 @@ test("each platform's page gives what it has", async (t) => {
         image: ['https://a0.muscache.com/im/a.jpg'],
         address: { addressLocality: 'Sprucetown' },
         aggregateRating: rating(4.9, { ratingCount: 342 }),
+        telephone: '000-0000',
       }),
       'https://a0.muscache.com/im/a.jpg?im_w=1440',
-      { name: '河边町家', address: 'Sprucetown', lat: 43.1, lng: 141.4, rating: { score: 4.9, max: 5, count: 342 } },
+      { name: '河边町家', address: 'Sprucetown', lat: 43.1, lng: 141.4, rating: { score: 4.9, max: 5, count: 342 }, phone: '000-0000' },
     ],
     // A raw line break inside a string, as Jalan writes them.
     [
@@ -302,7 +347,7 @@ test("each platform's page gives what it has", async (t) => {
     await t.test(link, async (inner) => {
       const asked = network(inner, { [link]: { body }, [picture]: PICTURE });
       const { platform, site, image, ...info } = await readLink(link, log);
-      assert.deepEqual(info, expected);
+      assert.deepEqual(info, { phone: '', email: '', ...expected });
       assert.equal(image, 'data:image/jpeg;base64,anBlZw==');
       assert.deepEqual(asked, [link, picture]);
     });
@@ -344,6 +389,8 @@ test('details are found in real page shapes', () => {
       address: '1-2 West, Spruce',
       lat: 10.5,
       lng: 20.5,
+      phone: '',
+      email: '',
       rating: null,
       image: 'https://pix8.agoda.net/a.jpg',
     },
@@ -354,7 +401,18 @@ test('details are found in real page shapes', () => {
     [{ '@type': 'Hotel', name: { a: 1 }, image: 'javascript:x', aggregateRating: { ratingValue: 9, bestRating: 5 } }],
     [{ '@type': 'Hotel', latitude: '', longitude: 'x' }],
   ]) {
-    assert.deepEqual(read(ld), { name: '', address: '', lat: null, lng: null, rating: null, image: '' });
+    assert.deepEqual(read(ld), { name: '', address: '', lat: null, lng: null, phone: '', email: '', rating: null, image: '' });
+  }
+  // A number or an address is taken whole or not at all.
+  for (const [telephone, email, expected] of [
+    ['tel:+81-11-000-0000', 'mailto:inn@example.com', ['+81-11-000-0000', 'inn@example.com']],
+    [['011 000\n0000', '2'], [' a@example.com '], ['011 000 0000', 'a@example.com']],
+    ['1'.repeat(51), 'inn@example', ['', '']],
+    ['n/a', { a: 1 }, ['', '']],
+    [{ a: 12345678 }, null, ['', '']],
+  ]) {
+    const { phone, email: found } = read([{ '@type': 'Hotel', name: 'A', telephone, email }]);
+    assert.deepEqual([phone, found], expected, JSON.stringify(telephone));
   }
   // Coordinates from the heading of a page: only for a page that is about a place, where it has none itself, and never a guess.
   const hotel = { '@type': 'Hotel', name: 'A', address: 'B' };
@@ -390,12 +448,34 @@ test('a place search sends the words, the language and about where, and nothing 
   const at = (lat, lng) => ({ id: 1, name: 'Hidden inn', lat, lng });
   const hit = (more) => ({ name: '塔', source: 'overture', lat: 43.0, lng: 141.4, ...more });
   const good = [
-    hit({ local_name: 'Tower', address: { freeform: '1-2', locality: 'Sprucetown', country: 'JP' } }),
+    hit({ local_name: 'Tower', address: { freeform: '1-2', locality: 'Sprucetown', country: 'JP' }, contact: { phone: '011-000-0000', email: 'tower@example.com', website: null } }),
     hit({ source: 'openstreetmap', locality: '云杉县' }),
   ];
   // What the trip and the candidate have, what is asked for besides the words, and what comes back.
   for (const [what, places, own, lang, sent, reply, expected] of [
-    ['nothing to go by', [], null, 'zh', 'lang=zh', { body: JSON.stringify({ results: good }) }, ['塔 / Tower / 1-2, Sprucetown, 日本', '塔 /  / 云杉县']],
+    ['nothing to go by', [], null, 'zh', 'lang=zh', { body: JSON.stringify({ results: good }) }, ['塔 / Tower / 1-2, Sprucetown, 日本 / 011-000-0000 / tower@example.com', '塔 /  / 云杉县 /  / ']],
+    [
+      'an address ends with its city',
+      [],
+      null,
+      'zh',
+      'lang=zh',
+      {
+        body: JSON.stringify({
+          results: [
+            { country: 'TW', locality: '云杉市', region: '中国台湾', postcode: '100' },
+            { country: 'tw', locality: '云杉市' },
+            { country: 'HK', region: '中国香港' },
+            { country: 'HKG', locality: '云杉区', region: '中国香港' },
+            { country: 'MO', locality: '石桥' },
+            { country: 'Macau, China', locality: '石桥' },
+            { country: 'CN', locality: '云杉市', region: '松木省' },
+            { country: 'MZ', locality: '石桥' },
+          ].map((address) => hit({ address: { freeform: '1-2', ...address } })),
+        }),
+      },
+      ['云杉市', '云杉市', '中国香港', '云杉区', '石桥', '石桥', '云杉市, 松木省, 中国', '石桥, 莫桑比克'].map((rest) => `塔 /  / 1-2, ${rest} /  / `),
+    ],
     ['the places of the trip', [at(43.0234, 141.4876), at(43.1, 141.5)], null, 'en', 'lang=en&lat=43.06&lng=141.49', { body: '{"results":[]}' }, []],
     ['the other candidates come first', [at(10, 10)], [43.1, 141.4], 'en', 'lang=en&lat=43.10&lng=141.40', { body: '{"results":[]}' }, []],
     ['places far apart', [at(43, 141), at(48, 2)], null, 'en', 'lang=en', { body: '{"results":[]}' }, []],
@@ -412,7 +492,8 @@ test('a place search sends the words, the language and about where, and nothing 
       const asked = network(inner, { [url]: { headers: { 'content-type': 'application/json' }, ...reply } });
       const answer = await world.post(FRIEND, 'search', { comparison_id: id, query: ' 塔 ', lang });
       assert.deepEqual(asked, [url]);
-      assert.deepEqual(answer.error ?? answer.places.map(({ name, local, address }) => [name, local, address].join(' / ')), expected);
+      const line = ({ name, local, address, phone, email }) => [name, local, address, phone, email].join(' / ');
+      assert.deepEqual(answer.error ?? answer.places.map(line), expected);
       // The same for everybody: no key, no cookie, nobody's name.
       const headers = { accept: 'application/json', 'accept-language': 'en', 'user-agent': 'Mozilla/5.0 (compatible; TREK plugin link preview)' };
       assert.deepEqual(asked.headers, [headers]);
@@ -455,6 +536,7 @@ test('with a key, Amap is asked for mainland China and its answers are checked',
     ['nothing to go by and not in the index', { at: [], other: nothing }, [HOST, AMAP], ['外滩']],
     ['nothing to go by and no index', { at: [], other: { status: 500 } }, [HOST, AMAP], ['外滩']],
     ['nobody answers', { at: [], other: { status: 429 }, amap: { status: 500 } }, [HOST, AMAP], 'search_quota'],
+    ['Taipei, Taiwan, China and Hong Kong, China', { at: [[25.03, 121.56], [22.28, 114.16]] }, [HOST], ['Known']],
     ['the mainland, far apart', { at: [shanghai, beijing], other: nothing }, [HOST, AMAP], ['外滩']],
     ['words in Korean', { key: null, at: [], other: nothing, query: '남산' }, [HOST], [], true],
   ])
@@ -468,7 +550,7 @@ test('with a key, Amap is asked for mainland China and its answers are checked',
     const { pathname, searchParams } = new URL(asked[0]);
     assert.deepEqual([pathname, Object.fromEntries(searchParams)], ['/v5/place/around', { keywords: '外滩', page_size: '25', location: '121.494468,31.238015', radius: '50000', sortrule: 'weight', key: KEY }]);
     const [{ lat, lng, ...place }] = answer.places;
-    assert.deepEqual(place, { name: '外滩', local: '', address: '上海市黄浦区中山东一路', source: 'amap' });
+    assert.deepEqual(place, { name: '外滩', local: '', address: '上海市黄浦区中山东一路', phone: '', email: '', source: 'amap' });
     assert.ok(Math.abs(lat - 31.24) < 2e-5 && Math.abs(lng - 121.49) < 2e-5, `${lat}, ${lng}`);
   });
   await t.test('without a point', async (inner) => {
