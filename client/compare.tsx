@@ -90,13 +90,13 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
 }
 
 // What is written on the long cards below their picture. It is one table over all of them, so each criterion lines up across the cards;
-// the engine says where each card is, through `--x-…` and the like, and how much of it shows.
-const PLACE = ['x', 'y', 'cut', 'foot', 'o'];
+// the engine says where each card is and how large, through `--x-…` and the like, and whether that shows here.
+const PLACE = { x: '0px', y: '0px', s: '1', v: 'visible' };
 export const CompareTable = memo(function CompareTable({ shown, props }: { shown: Candidate[]; props: BoardProps }) {
   const { members, canEdit, onSettings } = props;
   const { price, lead, criteria, texts, more, cell, mends } = useCriteria({ shown, props });
   const column = ({ id }: Candidate) =>
-    Object.fromEntries(PLACE.map((name) => [`--${name}`, `var(--${name}-${id}, ${name === 'o' ? '0' : '0px'})`])) as CSSProperties;
+    Object.fromEntries(Object.entries(PLACE).map(([name, still]) => [`--${name}`, `var(--${name}-${id}, ${still})`])) as CSSProperties;
   const row = (
     key: string,
     label: string,

@@ -2058,79 +2058,137 @@ test('a card that has arrived stands on whole pixels', (t) => {
   }
 });
 
-// What the style sheet makes of a line of writing on a long card, of which the last stays at the end of it.
-const written = (lay, id, end, dock) => {
-  const [x, y, cut, foot, o] = ['x', 'y', 'cut', 'foot', 'o'].map((name) => parseFloat(lay.style[`--${name}-${id}`]));
-  return { x, right: cut, bottom: dock ? end + Math.min(y, foot - end) : Math.min(end + y, foot), foot, o };
-};
-test('what is written on a card never lies beside it', (t) => {
+// What a comparison has to keep to on every frame, however it is reached.
+test('cards stay solid while they move', (t) => {
   let frame;
-  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), requestAnimationFrame: (next) => ((frame = next), 1) });
+  let reduced = false;
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  Object.assign(globalThis, { matchMedia: () => ({ matches: reduced }), requestAnimationFrame: (next) => ((frame = next), 1) });
   t.after(() => ['matchMedia', 'requestAnimationFrame'].forEach((name) => delete globalThis[name]));
   const style = () => ({
     setProperty(name, value) {
       this[name] = value;
     },
   });
-  const row = ['a', 'b', 'c', 'd'];
+  const row = ['a', 'b', 'c', 'd', 'e'];
   const front = { view: 'details', at: 'b' };
-  for (const [what, more, first, after] of [
-    ['from the pile', {}, {}, { compared: row }],
-    ['two of them', {}, {}, { compared: ['b', 'd'] }],
-    ['from the details', {}, front, { compared: row }],
-    ['one more', {}, { view: 'compare', compared: ['a', 'b'] }, { compared: ['a', 'b', 'c'] }],
-    ['one less', {}, { view: 'compare', compared: row }, { compared: ['a', 'b', 'd'] }],
-    ['with frames left out', { step: 90 }, {}, { compared: row }],
-    ['from right to left', { rtl: true }, {}, { compared: row }],
+  const all = { view: 'compare', compared: row };
+  const two = { view: 'compare', compared: ['b', 'd'] };
+  const phone = { phone: true, w: 390, area: { x: 16, y: 180, w: 358 } };
+  const hand = { ids: ['b'], px: 900, py: 300, gx: 0.5, gy: 0.1, slot: 2 };
+  for (const [what, more, ...steps] of [
+    ['from the pile', {}, all],
+    ['two of them', {}, two],
+    ['back to the overview', {}, all, { view: 'overview', compared: [] }],
+    ['from the details', {}, front, all],
+    ['to the details', {}, all, front],
+    ['one more', {}, two, { compared: ['b', 'c', 'd'] }],
+    ['one less', {}, all, { compared: ['a', 'b', 'd', 'e'] }],
+    ['changing places', {}, all, { compared: ['b', 'a', 'c', 'd', 'e'] }],
+    ['carried to another place', {}, all, { held: hand }, { compared: ['a', 'c', 'b', 'd', 'e'] }],
+    ['carried out of it', {}, all, { held: { ...hand, slot: null } }, { compared: ['a', 'c', 'd', 'e'] }],
+    ['called back halfway', { left: 6 }, all, { view: 'overview', compared: [] }, all],
+    ['clicked again at once', { left: 3 }, all, { compared: ['b', 'a', 'c', 'd', 'e'] }, { compared: ['b', 'a', 'd'] }, two],
+    ['with frames left out', { step: 90 }, all],
+    ['from right to left', { rtl: true }, all],
+    ['on a phone', phone, all],
+    ['on a phone, from the details', phone, front, all],
+    ['on a phone, there and back halfway', { ...phone, left: 6 }, all, front, all, two, { view: 'overview', compared: [] }, all],
+    ['without motion', { still: true }, all, front, two],
   ]) {
-    const { step = 16, ...look } = more;
+    const { step = 16, left = 200, still = false, ...look } = more;
+    reduced = still;
     const engine = new logic.Engine();
-    const lines = [300, 600].map((end) => ({ offsetTop: end - 100, offsetHeight: 100, style: style(), classList: { contains: () => end === 600 } }));
+    const lines = [200, 500].map((offsetTop) => ({ offsetTop, style: style() }));
     const lay = { style: style(), firstElementChild: { offsetHeight: 900 }, scrollTop: 0, querySelectorAll: () => lines, toggleAttribute() {} };
-    for (const id of row) engine.elements.set(id, { style: { cssText: '' } });
+    let carried = null;
+    const copy = { style: { ...style(), removeProperty() {} }, remove: () => (carried = null) };
+    Object.assign(lay, { cloneNode: () => copy });
+    for (const id of row) engine.elements.set(id, { style: { cssText: '' }, append: () => (carried = id) });
     engine.pile = { x: 500, y: 700, w: 46, h: 64 };
-    const set = (change) => engine.change(() => (engine.layout = { ...engine.layout, ...change }));
-    const layer = (id) => Number(/z-index:(\d+)/.exec(engine.elements.get(id).style.cssText)[1]);
+    engine.veil = { style: style() };
+    const css = (id, name) => new RegExp(`(?:^|;)${name}:([^;]+)`).exec(engine.elements.get(id).style.cssText)?.[1];
+    const set = ({ held = null, ...change }) => engine.change(() => Object.assign(engine, { held, layout: { ...engine.layout, ...change } }));
     set({ w: 1440, h: 800, area: { x: 160, y: 200, w: 1120 }, row, ...look });
-    const run = (check) => {
-      for (let at = performance.now(), left = 200; frame && left; left -= 1) {
+    const run = (check, most) => {
+      let frames = 0;
+      for (; frame && frames < most; frames += 1) {
         const next = frame;
         frame = null;
-        next((at += step));
+        next((clock += step));
         check?.();
       }
+      return frames;
     };
-    run();
-    if (first.view === 'compare') engine.lay = lay;
-    set(first);
-    run();
-    engine.lay = lay;
-    set({ view: 'compare', ...after });
-    let seen = 0;
-    run(() => {
-      const { compared } = engine.layout;
-      const shown = engine.shown();
-      const { left, each, gap, w: width } = engine.columns;
-      for (const [index, id] of compared.entries()) {
-        const box = shown.get(id);
-        const [end, bottom] = [box.x + box.w * box.s, box.y + box.h * box.s];
-        for (const [at, line] of lines.entries()) {
-          const { x, right, bottom: low, o } = written(lay, id, parseFloat(line.style['--end']), at > 0);
-          const start = left + index * each + gap / 2 + x * (look.rtl ? -1 : 1);
-          assert.ok(Math.abs(start - box.x) < 0.02 && start + width - right <= end + 0.02, `${what}: ${id} as wide as its card`);
-          assert.ok(low + logic.BAR + 4 + engine.head <= bottom + 0.02, `${what}: ${id} no longer than its card`);
-          if (o > 0 && o < 1) seen += 1;
+    run(null, 200);
+    // Its own words are hidden only while it carries a copy of them.
+    const read = (id) => {
+      const there = lay.style[`--v-${id}`] !== 'hidden';
+      assert.equal(there, carried !== id, `${what}: ${id} is written on once`);
+      return Number(lay.style['--o']);
+    };
+    for (const [turn, change] of steps.entries()) {
+      const { view, compared } = { ...engine.layout, ...change };
+      // One that rests in the overview is taken from the pile instead, which shows it as well.
+      const piled = (id) => engine.layout.view === 'overview' && view === 'compare' && compared.includes(id) && !engine.offsets.has(id);
+      const places = () => [...engine.shown()].filter(([, { o }]) => o > 0.01).map(([id, { x, y, w, h, s }]) => [id, [x, y, w * s, h * s]]);
+      const pile = () => [...engine.shown()].sort(([, a], [, b]) => a.z - b.z).map(([id]) => id);
+      let last = new Map(places().filter(([id]) => !piled(id)));
+      engine.lay = view === 'compare' ? lay : null;
+      const near = (most) => {
+        const now = new Map(places());
+        for (const [id, place] of still ? [] : last)
+          for (const [index, value] of (now.get(id) ?? []).entries())
+            assert.ok(Math.abs(value - place[index]) < most, `${what}: ${id} leaps from ${place} to ${now.get(id)}`);
+        last = now;
+      };
+      const stays = pile().filter((id) => last.has(id) && compared.includes(id));
+      set(change);
+      near(1);
+      if (view === 'compare' && !change.held) assert.deepEqual(pile().filter((id) => stays.includes(id)), stays, `${what}: none passes another`);
+      let [veiled, opened] = [false, false];
+      const check = () => {
+        near(step * 11);
+        const shown = engine.shown();
+        for (const id of row) if (css(id, 'visibility') === 'visible') assert.equal(css(id, 'opacity'), '1.000', `${what}: ${id} is solid`);
+        veiled ||= row.some((id) => css(id, 'visibility') === 'visible' && css(id, 'z-index') < 0);
+        opened ||= Number(engine.veil.style.opacity) < 1;
+        if (view !== 'overview' && left === 200)
+          for (const [id, { x, o }] of engine.offsets)
+            assert.ok(o.d <= 0 || engine.boxes().get(id).o || !x.d, `${what}: ${id} goes where it stands`);
+        if (view !== 'compare') return;
+        assert.deepEqual(engine.gaps(), [], `${what}: no place of the overview shows between the cards`);
+        const from = logic.BAR + 4 + engine.head;
+        if (look.phone) {
+          const cut = Number(/inset\(([\d.]+)px/.exec(lay.style['clip-path'])?.[1] ?? 0);
+          for (const { y, h, s } of compared.map((id) => shown.get(id)))
+            assert.ok(from + cut >= y + h * s - 0.51, `${what}: no row over a small card`);
+          return;
         }
-        for (const other of row.filter((one) => !compared.includes(one))) assert.ok(layer(other) < layer(id), `${what}: ${other} goes behind ${id}`);
-        for (const other of compared) {
-          const under = shown.get(other);
-          if (other >= id || box.x >= under.x + under.w * under.s - 1 || under.x >= end - 1) continue;
-          assert.ok(layer(id) > 80, `${what}: ${id} covers what is written on ${other}`);
-        }
-      }
-    });
-    if (step === 16 && first.view !== 'compare') assert.ok(seen > 5, `${what}: it comes in along with the card`);
-    for (const id of engine.layout.compared) assert.equal(written(lay, id, 300).o, 1, `${what}: ${id} can be read in the end`);
+        assert.equal(new Set(compared.map(read)).size, 1, `${what}: all can be read or none`);
+        if (!read(compared[0])) return;
+        const { left: beside, each, gap, w: width } = engine.columns;
+        const ends = compared.flatMap((id, index) => {
+          const { x, y, w, h, p, s } = shown.get(id);
+          assert.ok(carried !== id || Math.abs(w - width) < 0.1, `${what}: ${id} is only made smaller in a hand`);
+          if (carried === id) return [];
+          const [dx, dy, size] = ['x', 'y', 's'].map((name) => parseFloat(lay.style[`--${name}-${id}`]));
+          const start = beside + index * each + gap / 2 + dx * (look.rtl ? -1 : 1);
+          const alike = Math.abs(start - x) < 0.02 && Math.abs(size * width - w * s) < 0.1;
+          assert.ok(alike, `${what}: ${id} is as wide as what is written on it`);
+          assert.ok(from + dy + size * (engine.tall - engine.head) <= y + h * s + 0.1, `${what}: ${id} ends below that`);
+          assert.ok(Math.abs(from + dy - y - (p + logic.LABEL) * s) < gap, `${what}: ${id} has its name above that`);
+          return [[x, x + w * s]];
+        });
+        ends.sort(([a], [b]) => a - b).reduce((last, next) => (assert.ok(next[0] >= last[1] - 0.1, `${what}: beside each other`), next));
+      };
+      const frames = run(check, turn < steps.length - 1 ? left : 200);
+      assert.equal(frames < 2, still, `${what}: ${frames} frames`);
+      assert.equal(opened, veiled, `${what}: the veil opens for those that come and go`);
+    }
+    if (engine.layout.view === 'compare') assert.ok(engine.layout.compared.every(read), `${what}: all can be read in the end`);
+    assert.equal(carried, null, `${what}: nothing is left in a hand`);
   }
 });
 
@@ -2149,7 +2207,7 @@ test('nothing to press ends up in the lower corner', (t) => {
     const clear = ({ x, y, w: wide, h }, room) => x + wide <= w - 72 || y + h <= room - 72;
     for (const id of engine.layout.compared) {
       const box = engine.boxes().get(id);
-      assert.ok(box.x > w - 24 || clear(box, 690), `${count} compared at ${w}: ${id}`);
+      assert.ok(box.x > w - 24 || clear(box, 690 - 12), `${count} compared at ${w}: ${id} keeps its distance`);
     }
     engine.layout = { ...engine.layout, view: 'archive', row: [], archived: row };
     for (const box of engine.boxes().values()) assert.ok(clear(box, engine.extent), `archive at ${w}, scrolled to its end`);

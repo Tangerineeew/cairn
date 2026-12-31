@@ -269,6 +269,9 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 .board { position: relative; height: 100%; overflow: hidden; background: var(--page); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .board :is(input, .leaf dd, .lay [role="cell"]) { user-select: text; -webkit-user-select: text; }
 .stage { position: absolute; z-index: 1; inset: 0; overflow: hidden; overscroll-behavior: contain; }
+/* Lies over the cards that come and go where they stand, so that they fade as one, whatever lies over what. */
+.veil { position: sticky; z-index: -1; top: 0; inset-inline-start: 0; display: block; height: 0; }
+.veil::before { content: ''; position: absolute; width: 100vw; height: 100vh; background: var(--page); }
 .board:is([data-view="overview"], [data-view="archive"]):not([data-dragging]) .stage { overflow-y: auto; }
 .board[data-view="compare"]:not([data-dragging]) .stage { overflow-x: auto; scrollbar-width: none; }
 .intro { transition: opacity 160ms ease, visibility 160ms; }
@@ -298,7 +301,7 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 /* The same object in every view: a picture, and a name and price below it. The engine sets the size and `--photo`, the height of the picture. */
 .card { position: absolute; top: 0; inset-inline-start: 0; contain: layout style; }
 .rise { position: absolute; inset: 0; transition: translate 240ms var(--trek-ease-quint), rotate 240ms var(--trek-ease-quint); }
-.face { position: absolute; inset: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; background: var(--card); box-shadow: var(--lift); transition: box-shadow 240ms ease; }
+.face { position: absolute; inset: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; background: var(--card); box-shadow: var(--lift); transition: box-shadow 240ms ease, border-radius 240ms ease; }
 .card:is([data-shape="open"], [data-shape="stack"]) .face { border-radius: 18px; box-shadow: var(--deep); }
 .card[data-held] { pointer-events: none; }
 .card[data-held="first"] .face { box-shadow: var(--high); }
@@ -439,20 +442,20 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 :is(.rise > .acts, .shot > .round) { position: absolute; top: calc(22px - var(--press) / 2); inset-inline-end: calc(22px - var(--press) / 2); --press: 36px; }
 :is(.rise > .acts, .shot) > .round { width: var(--press); height: var(--press); border-radius: 50%; background: none; color: var(--ink); }
 .trek-ui .acts .round:focus-visible { border-radius: 50%; }
-.lay { position: absolute; z-index: 80; overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: none; }
+/* It is gone at once when the cards begin to move, and comes in on all of them together. */
+.lay { position: absolute; z-index: 80; inset-inline-start: 0; box-sizing: border-box; overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: none; opacity: var(--o); transition: opacity calc(var(--o) * 100ms) ease-out; }
 .trek-ui .lay:focus-visible { border-radius: 16px; }
 .line { display: grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
-.line > [role="cell"] { --reach: 4px; position: relative; min-width: 0; margin-inline: calc(var(--gap) / 2 + 1px); padding: 7px 12px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; opacity: var(--o); transform: translate(var(--x), var(--y)); }
-/* While a card is on its way, nothing is seen of what is written on it that would lie beside or below it. */
-.lay[data-moves] .line > [role="cell"] { --past: max(0px, var(--end) + var(--y) - var(--foot)); clip-path: inset(-14px var(--cut) var(--past) 0); }
-[dir="rtl"] .lay[data-moves] .line > [role="cell"] { clip-path: inset(-14px 0 var(--past) var(--cut)); }
+.line > [role="cell"] { --reach: 4px; position: relative; min-width: 0; margin-inline: calc(var(--gap) / 2 + 1px); padding: 7px 12px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; visibility: var(--v); transform: translate(var(--x), var(--y)) scale(var(--s)); transform-origin: left calc(-1 * var(--top, 0px)); }
+/* What can only be scrolled to stays out of sight below a card that is not in its place yet. */
+.lay[data-moves] .line > [role="cell"] { clip-path: inset(-14px 0 calc(100% + var(--top) - var(--room))); }
+[dir="rtl"] .line > [role="cell"] { transform-origin: right calc(-1 * var(--top, 0px)); }
 .name { display: flex; align-items: center; gap: 5px; margin-bottom: 1px; color: var(--soft-ink); font-size: 11px; line-height: 1.5; --icon: 13px; }
 /* Scoring stays in reach however many criteria there are. One pixel over the edge, as its height is seldom a whole number of them, and the row behind it would show in the rest. */
 .dock { position: sticky; z-index: 2; bottom: -1px; }
-.dock > [role="cell"] { display: grid; grid-template-rows: auto 1fr auto; gap: 4px; padding-block: 8px 12px; border-radius: 0 0 15px 15px; background: var(--card); box-shadow: 0 -8px 14px -10px color-mix(in oklch, var(--shade) 30%, transparent); }
-/* Scoring stays at the end of the card, so only its sides are cut, and what comes before it ends above it: both are see-through at first. */
-.lay[data-moves] .line:has(~ .dock) > [role="cell"] { --past: max(0px, var(--end) + var(--y) - min(var(--dock-end) + var(--y), var(--foot)) + var(--dock)); }
-.lay[data-moves] .dock > [role="cell"] { --past: 0px; transform: translate(var(--x), min(var(--y), var(--foot) - var(--end))); }
+.dock > [role="cell"] { display: grid; grid-template-rows: auto 1fr auto; gap: 4px; padding-block: 8px 12px; border-radius: 0 0 15px 15px; background: var(--card); }
+/* A row that goes on behind it fades out rather than being cut through; one that ends above it has as much room below its words. */
+.dock > [role="cell"]::before { content: ''; position: absolute; inset: -14px 0 calc(100% + 1px); background: linear-gradient(transparent, var(--card)); pointer-events: none; }
 .dock .choose { width: 100%; min-height: 34px; margin-top: 2px; }
 .dock .chip { justify-self: start; }
 /* Where there is no room for that, the cards stand small above rows that are read downwards. */
@@ -506,7 +509,7 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 .score .choose { min-height: 44px; }
 :is(.score, .score-side) > .chip { justify-self: start; }
 @media (prefers-reduced-motion: no-preference) {
-  .meta, .card .acts, .bar, .board[data-rows] .lay { animation: fade-in 200ms var(--trek-ease-quint); }
+  .meta, .card .acts, .bar { animation: fade-in 200ms var(--trek-ease-quint); }
   .selection, .zone, .basket .hint { animation: fade-in 200ms ease; }
 }
 

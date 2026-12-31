@@ -6,7 +6,7 @@ import { BasisSwitch } from './values';
 import { Card, type Act, type Shape } from './card';
 import { CompareRows, CompareTable } from './compare';
 import { BAR, BASKET, Engine, goesRound, LABEL, LEDGE, NAME, REACH, readsDown, type Rect } from './engine';
-import { project, QUICK, RESPONSE, Speed } from './motion';
+import { project, QUICK, Speed } from './motion';
 import { judge, unarchived } from './derive';
 import { cardButton, useShortcuts } from './shortcuts';
 import { Confetti, useShow } from './show';
@@ -80,6 +80,7 @@ export function Board({
   const header = useRef<HTMLDivElement>(null);
   const extent = useRef<HTMLDivElement>(null);
   const lay = useRef<HTMLDivElement>(null);
+  const veil = useRef<HTMLElement>(null);
   const kept = useRef<Engine>(null);
   const engine = (kept.current ??= new Engine());
   // How high what stands above the archived cards is.
@@ -145,6 +146,7 @@ export function Board({
 
   useLayoutEffect(() => {
     engine.stage = stage.current;
+    engine.veil = veil.current;
     const measure = () => {
       const { clientWidth: w, clientHeight: h } = root.current!;
       const outer = stage.current!.getBoundingClientRect();
@@ -205,7 +207,7 @@ export function Board({
           else if (known.current.view === 'archive') stage.current!.scrollTop = engine.saved;
         }
       },
-      quick.current ? QUICK : RESPONSE,
+      quick.current ? QUICK : undefined,
     );
     // A card that was moved by key stays in sight.
     if (quick.current && view === 'overview' && known.current.view === view)
@@ -656,6 +658,7 @@ export function Board({
           }
         }}
       >
+        <i ref={veil} className="veil" />
         <div ref={header} className="intro" inert={view !== 'overview'}>
           {intro}
         </div>

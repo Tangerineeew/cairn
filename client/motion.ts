@@ -8,8 +8,10 @@ export const KEYS = Object.keys(UNITS) as Key[];
 export type Box = Record<Key | 'z', number>;
 export type Spring = { d: number; v: number };
 
-// Seconds until a move has all but arrived, and the shorter one for keys, which are pressed again and again.
+// Seconds until a move has all but arrived, a shorter one for a comparison, which is read once it has, and the shortest for keys, which
+// are pressed again and again.
 export const RESPONSE = 0.36;
+export const BRISK = 0.3;
 export const QUICK = 0.2;
 
 // Whether things are to stay where they are and only fade.
