@@ -1,14 +1,15 @@
 /* The layout, sizes and motion follow Fieldnotes and Trip Fieldnotes, so the three read as one family. */
+/* Two solid colours are mixed in oklab: oklch goes round the hue circle between them and turns amber on a bluish grey pink. */
 :root { --good: #15803d; --good-soft: #dcfce7; --bad: #b91c1c; --bad-soft: #fef2f2; --warn: #92400e; --warn-soft: #fffbeb; --keep: #1d4ed8; --keep-soft: var(--info-soft); --fair: #ae8700; --star: #b98300; --lit: #f5b82e;
   --ink: var(--text-primary); --soft-ink: var(--text-muted); --line: var(--border-primary); --quiet: var(--bg-tertiary);
   --shade: var(--text-primary); --scrim: color-mix(in oklch, var(--text-primary) 32%, transparent); --raised: var(--bg-primary); --tab: var(--bg-primary);
   /* 0px on windows up to 1280px wide, 1px from 2560px. */
   --wide: clamp(0px, (100vw - 1280px) / 1280, 1px); --small: calc(12px + var(--wide) * 1.5); --tool: calc(34px + var(--wide) * 6);
-  --sheet: var(--bg-card); --rail: color-mix(in oklch, var(--text-primary) 7%, var(--bg-card));
+  --sheet: var(--bg-card); --rail: color-mix(in oklab, var(--text-primary) 7%, var(--bg-card));
   --page: var(--bg-primary); --card: var(--bg-card); --edge: var(--line); --deepest: .34;
   --deep: 0 24px 50px -18px color-mix(in oklch, var(--shade) 46%, transparent), 0 2px 8px -2px color-mix(in oklch, var(--shade) 20%, transparent); --lift: 0 4px 14px -6px color-mix(in oklch, var(--shade) 24%, transparent); --high: 0 16px 36px -8px color-mix(in oklch, var(--shade) 30%, transparent); }
-[data-theme="dark"] { --rail: color-mix(in oklch, var(--text-primary) 13%, var(--bg-card)); --good: #4ade80; --good-soft: rgba(34, 197, 94, .15); --bad: #f87171; --bad-soft: rgba(239, 68, 68, .15); --warn: #fbbf24; --warn-soft: rgba(245, 158, 11, .15); --keep: #93c5fd; --fair: #facc15; --star: #fbbf24; --lit: #fbbf24;
-  --card: var(--raised); --edge: color-mix(in oklch, var(--text-primary) 18%, var(--bg-primary)); --deepest: .5; --shade: black; --scrim: rgba(0, 0, 0, .48); --raised: color-mix(in oklch, var(--text-primary) 6%, var(--bg-primary)); --tab: color-mix(in oklch, var(--text-primary) 16%, var(--bg-secondary)); }
+[data-theme="dark"] { --rail: color-mix(in oklab, var(--text-primary) 13%, var(--bg-card)); --good: #4ade80; --good-soft: rgba(34, 197, 94, .15); --bad: #f87171; --bad-soft: rgba(239, 68, 68, .15); --warn: #fbbf24; --warn-soft: rgba(245, 158, 11, .15); --keep: #93c5fd; --fair: #facc15; --star: #fbbf24; --lit: #fbbf24;
+  --card: var(--raised); --edge: color-mix(in oklab, var(--text-primary) 18%, var(--bg-primary)); --deepest: .5; --shade: black; --scrim: rgba(0, 0, 0, .48); --raised: color-mix(in oklab, var(--text-primary) 6%, var(--bg-primary)); --tab: color-mix(in oklab, var(--text-primary) 16%, var(--bg-secondary)); }
 [data-form-factor="phone"] { --ink: var(--m-ink, var(--text-primary)); --soft-ink: var(--m-muted, var(--text-muted)); --page: var(--m-bg, var(--bg-primary)); --quiet: var(--m-ic, var(--bg-tertiary)); --tool: 44px; }
 
 * { box-sizing: border-box; }
@@ -79,11 +80,11 @@ h1 { font-size: calc(26px + var(--wide) * 4); font-weight: 700; line-height: 1.2
 .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
 /* The tags of a note in Fieldnotes, in its colours. */
 :root { --chip-0: oklch(.62 .2 300); --chip-1: oklch(.65 .2 350); --chip-2: oklch(.66 .15 160); --chip-3: oklch(.75 .15 90); --chip-4: oklch(.68 .17 50); --chip-5: oklch(.63 .15 245); --chip-6: oklch(.68 .11 195); --chip-7: oklch(.62 .02 260); }
-.chip.hue, .option { border: 1px solid color-mix(in oklch, var(--chip) 45%, transparent); background: color-mix(in oklch, var(--chip) 20%, var(--card)); color: color-mix(in oklch, var(--chip) 50%, var(--text-primary)); }
+.chip.hue, .option { border: 1px solid color-mix(in oklch, var(--chip) 45%, transparent); background: color-mix(in oklab, var(--chip) 20%, var(--card)); color: color-mix(in oklab, var(--chip) 50%, var(--text-primary)); }
 .chip.hue { padding: 1px 8px; border-radius: 11px; font-size: 12px; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
 button.chip.hue { min-height: var(--tag); padding-inline: 11px; border-radius: 14px; font-family: inherit; background: var(--card); text-align: start; cursor: pointer; transition: background-color 150ms ease; }
 /* Chosen, it is filled, with a thicker edge and heavier words. The others keep their colour on the edge and in words that stay easy to read. */
-button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: color-mix(in oklch, var(--chip) 28%, var(--card)); box-shadow: inset 0 0 0 1px var(--chip); font-weight: 600; }
+button.chip.hue[aria-pressed="true"] { border-color: var(--chip); background: color-mix(in oklab, var(--chip) 28%, var(--card)); box-shadow: inset 0 0 0 1px var(--chip); font-weight: 600; }
 .trek-ui button.chip.hue:focus-visible { border-radius: 14px; }
 /* A checkbox and the mark that shows its answer are one drawing. */
 .box, .check { --box: 18px; --tick: 6px; display: inline-grid; place-items: center; width: var(--box); height: var(--box); border: 1.5px solid color-mix(in oklch, var(--text-primary) 55%, transparent); border-radius: 4px; vertical-align: middle; }
@@ -260,13 +261,13 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 .start > .stack { margin-bottom: 22px; }
 /* TREK's own colour and icon for each type. */
 .type-icon { display: inline-grid; flex: none; color: var(--type); }
-[data-theme="dark"] :is(.type-icon, .stack) { --tint: 24%; color: color-mix(in oklch, var(--type, var(--soft-ink)) 78%, white); }
+[data-theme="dark"] :is(.type-icon, .stack) { --tint: 24%; color: color-mix(in oklab, var(--type, var(--soft-ink)) 78%, white); }
 /* Each type is a few cards one behind the other, as its candidates will lie: a picture, and a name and price below it. */
 .types { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 26px; }
 .types button { display: grid; justify-items: center; gap: 16px; padding: 22px 4px 14px; border: 0; border-radius: 16px; background: none; cursor: pointer; transition: background-color 150ms ease; }
 .types strong { font-weight: 600; }
 .stack { position: relative; display: inline-block; width: 66px; height: 88px; color: var(--type, var(--soft-ink)); }
-.stack i { position: absolute; inset: 0; border: 1px solid var(--edge); border-radius: 11px; background: linear-gradient(color-mix(in oklch, currentColor var(--tint, 14%), var(--card)) 70%, var(--card) 0); box-shadow: var(--lift); transition: transform 240ms var(--trek-ease-quint); }
+.stack i { position: absolute; inset: 0; border: 1px solid var(--edge); border-radius: 11px; background: linear-gradient(color-mix(in oklab, currentColor var(--tint, 14%), var(--card)) 70%, var(--card) 0); box-shadow: var(--lift); transition: transform 240ms var(--trek-ease-quint); }
 .stack i:nth-child(1) { transform: translateX(-13px) rotate(-9deg) scale(.94); }
 .stack i:nth-child(2) { transform: translateX(13px) rotate(9deg) scale(.94); }
 .stack i:nth-child(3) { display: grid; place-items: center; padding-bottom: 27px; }
@@ -611,7 +612,7 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 .pile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 /* Where a card may land shows as soon as it is lifted, and stays below it. */
 .zone { position: absolute; z-index: 6; display: grid; place-items: center; border: 1.5px solid color-mix(in oklch, var(--accent) 30%, transparent); border-radius: 16px; background: color-mix(in oklch, var(--page) 88%, transparent); pointer-events: none; transition: background-color 150ms ease; }
-.zone[data-over] { border-color: var(--accent); background: color-mix(in oklch, var(--accent) 18%, var(--page)); }
+.zone[data-over] { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 18%, var(--page)); }
 .zone span { padding: 4px 12px; border-radius: 99px; background: var(--card); box-shadow: var(--lift); font-weight: 600; }
 /* What stands above the archived candidates. */
 .atop { position: absolute; top: var(--bar); inset-inline-start: 24px; width: calc(100vw - 48px); padding-top: 8px; }
@@ -763,7 +764,7 @@ dialog > form { --side: 20px; container-type: inline-size; display: flex; flex: 
 /* As in TREK's editors: the band on top and the buttons stay, and what belongs together stands in a panel of its own. */
 dialog header { display: flex; flex: none; align-items: center; gap: 14px; padding: 16px var(--side, 20px); border-bottom: 1px solid var(--line); background: color-mix(in oklch, var(--type, var(--accent)) 7%, transparent); }
 dialog header .round { align-self: flex-start; border-radius: 50%; }
-.tile-icon { display: grid; flex: none; place-items: center; overflow: hidden; width: 46px; height: 46px; border-radius: 14px; background: color-mix(in oklch, var(--type, var(--accent)) 14%, var(--raised)); color: var(--type, var(--accent)); }
+.tile-icon { display: grid; flex: none; place-items: center; overflow: hidden; width: 46px; height: 46px; border-radius: 14px; background: color-mix(in oklab, var(--type, var(--accent)) 14%, var(--raised)); color: var(--type, var(--accent)); }
 /* The icon of the type is also where it is changed. */
 .tile-icon:has(.kind) { width: auto; }
 .kind { display: flex; align-items: center; gap: 3px; height: 100%; padding: 0 8px 0 11px; border: 0; border-radius: 14px; background: none; color: inherit; cursor: pointer; }
@@ -1199,7 +1200,7 @@ p.warnings { padding-inline: 14px; }
   .composer button:hover, .round:hover:not(:disabled, .quiet, .file, .danger, .home, .acts > *, .shot > *), .tool:hover:not([aria-pressed="true"], .quiet, .file, .danger), .menu > button:hover, .kind:hover, .choosing .tick:hover:not(:has(:disabled)), .grip:hover, .criteria .select > .trek-input:hover, .kinds > .is-unit:hover:not(:focus), .criteria > li > .trek-input:hover:not(:focus), .stepper button:hover:not(:disabled), :is(.days, .months) button:hover:not(:disabled, [aria-pressed="true"], [data-within]) { background: var(--bg-hover); }
   .criteria .remove:hover { background: var(--bad-soft); color: var(--bad); }
   /* The whole tag that would go, as in Fieldnotes. */
-  button.chip.hue:not([aria-pressed="true"]):hover { background: color-mix(in oklch, var(--chip) 12%, var(--card)); }
+  button.chip.hue:not([aria-pressed="true"]):hover { background: color-mix(in oklab, var(--chip) 12%, var(--card)); }
   .tick:hover > .check:not(:checked) { background: var(--bg-hover); }
   .stars[role="slider"] i:not([data-lit]):is(:hover, :has(~ i:hover)) { color: var(--star); }
   .option:has(.off:hover) { background: var(--bad-soft); color: var(--bad); }
