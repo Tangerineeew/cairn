@@ -4,7 +4,7 @@
 
 **Pick the next stop, together.**
 
-Cairn is a plugin for [TREK](https://github.com/mauriceboe/TREK), the self-hosted trip planner. It gives every trip a tab where your group puts places to stay, restaurants, events, tours or parking side by side, scores them together, and adds the one you choose to the trip.
+Cairn is a plugin for [TREK](https://github.com/liketrek/TREK), the self-hosted trip planner. It gives every trip a tab where your group puts places to stay, restaurants, events, tours or parking side by side, scores them together, and adds the one you choose to the trip.
 
 Works with TREK 5.0.0 or later · See [Releases](https://github.com/Tangerineeew/cairn/releases) · [MIT license](./LICENSE)
 
@@ -254,4 +254,4 @@ Where to start reading:
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](./LICENSE). Third-party licenses are in `client/THIRD-PARTY-NOTICES.txt` of the package, and where the logos, icons and photos are from in [NOTICE.txt](./NOTICE.txt).

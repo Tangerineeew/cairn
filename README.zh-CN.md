@@ -4,7 +4,7 @@
 
 **想去哪儿，一起挑。**
 
-Cairn 是自托管旅行规划工具 [TREK](https://github.com/mauriceboe/TREK) 的插件。它会在每次旅行中添加一个标签页：同行的人把看中的住宿、餐厅、活动、导览游或停车场放在一起比较、各自打分，再把选定的那个加入行程。
+Cairn 是自托管旅行规划工具 [TREK](https://github.com/liketrek/TREK) 的插件。它会在每次旅行中添加一个标签页：同行的人把看中的住宿、餐厅、活动、导览游或停车场放在一起比较、各自打分，再把选定的那个加入行程。
 
 适用于 TREK 5.0.0 及以上版本 · 见 [Releases](https://github.com/Tangerineeew/cairn/releases) · [MIT 许可证](./LICENSE)
 
@@ -254,4 +254,4 @@ npm run check  # 检查类型
 
 ## 许可证
 
-[MIT](./LICENSE)
+[MIT](./LICENSE)。第三方许可证见安装包里的 `client/THIRD-PARTY-NOTICES.txt`，标志、图标和照片的出处见 [NOTICE.txt](./NOTICE.txt)。
