@@ -1,12 +1,12 @@
 import { useState, type ComponentProps, type CSSProperties, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { composing } from './ui';
-import { criterionName, optionName } from './booking-type';
-import { plain, t } from './i18n';
+import { criterionName, keptOption, optionName } from './booking-type';
+import { labelled, plain, statements, t, typedList } from './i18n';
 import { LENGTHS, OPTIONS } from '../shared/values.cjs';
 import type { Criterion } from './api';
 
-const SEPARATORS = /[,，、;；]/;
+const SEPARATORS = /[,，、;；،؛]/;
 // Lines, or else what commas separate.
 export const split = (text: string) =>
   text
@@ -42,9 +42,9 @@ export const Another = ({ text, onText, onAdd, onKeyDown, ...rest }: AnotherProp
   </li>
 );
 
-export const thereAlready = (text: string) => t(`已有“${text}”`, `“${text}” is already there`);
-export const tooMany = () => t(`最多 ${OPTIONS.max} 个选项`, `Up to ${OPTIONS.max} options`);
-export const tooLong = () => t(`每个选项最多 ${LENGTHS.option} 个字符`, `Up to ${LENGTHS.option} characters each`);
+export const thereAlready = (text: string) => t('已有“{text}”', '“{text}” has already been added', { text });
+export const tooMany = () => t('最多 {max} 个选项', 'Up to {max} options', { max: OPTIONS.max });
+export const tooLong = () => t('每个选项最多 {max} 个字符', 'Up to {max} characters each', { max: LENGTHS.option });
 
 export const tint = (colour: number) => ({ '--chip': `var(--chip-${colour % OPTIONS.colours})` }) as CSSProperties;
 
@@ -88,15 +88,15 @@ export function TagPicker({ criterion, chosen, onChange }: Picked) {
       if (!known && (text.length > LENGTHS.option || all.length >= OPTIONS.max)) {
         left.push(text);
         notes.add(text.length > LENGTHS.option ? tooLong() : tooMany());
-      } else if (!many) next = [known ?? text];
-      else if (!known || !next.includes(known)) next = [...next, known ?? text];
+      } else if (!many) next = [known ?? keptOption(criterion, text)];
+      else if (!known || !next.includes(known)) next = [...next, known ?? keptOption(criterion, text)];
     }
-    setDraft(left.join(t('，', ', ')));
-    setNote([...notes].join(t('；', '; ')));
+    setDraft(typedList(left));
+    setNote(statements([...notes]));
     if (next !== chosen) onChange(next);
   }
   const parts = (text: string) => (many ? split(text) : [text.trim()].filter(Boolean));
-  const adds = many ? t('添加标签', 'Add a tag') : t('其他选项', 'Another option');
+  const adds = many ? t('添加标签', 'Add a tag') : t('其他选项', 'Other option');
   return (
     <div className="choices">
       <ul>
@@ -114,7 +114,7 @@ export function TagPicker({ criterion, chosen, onChange }: Picked) {
           </li>
         ))}
         <Another
-          aria-label={`${criterionName(criterion)}${t('：', ': ')}${adds}`}
+          aria-label={labelled(criterionName(criterion), adds)}
           placeholder={adds}
           text={draft}
           onText={(text) => {

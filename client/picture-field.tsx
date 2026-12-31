@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { composing, Icon, Menu, notify, Section, Select, Suggest } from './ui';
-import { pictureName } from './booking-type';
+import { keptPicture, pictureName } from './booking-type';
 import { useSorting } from './sorting';
 import { prepare, type Prepared } from './image';
 import { upload, usePicture, type Upload } from './pictures';
 import { post, Refusal, type Candidate, type Comparison } from './api';
-import { bookingType, keptLabel } from '../shared/booking-types.cjs';
+import { bookingType } from '../shared/booking-types.cjs';
 import { PICTURE } from '../shared/values.cjs';
-import { many, t } from './i18n';
+import { t, tFor } from './i18n';
 
 type Tile = {
   key: string;
@@ -46,7 +46,7 @@ export function usePictures(trip: string, candidate: Candidate | null) {
   async function add(blobs: Blob[], read = false) {
     const room = PICTURE.candidate - latest.current.length;
     if (blobs.length > room)
-      notify('error', t(`每个候选最多 ${PICTURE.candidate} 张图片。`, `A candidate takes up to ${PICTURE.candidate} pictures.`));
+      notify('error', t('每个候选最多 {max} 张图片。', 'A candidate can have up to {max} pictures.', { max: PICTURE.candidate }));
     const fresh = blobs.slice(0, Math.max(0, room)).map((blob) => ({ blob, key: `new-${(made += 1)}` }));
     change((old) => [...old, ...fresh.map(({ key }): Tile => ({ key, label: '', state: 'reading', share: 0, read }))]);
     let unusable = 0;
@@ -62,8 +62,9 @@ export function usePictures(trip: string, candidate: Candidate | null) {
       notify(
         'error',
         t(
-          `${unusable} 张图片无法打开，已跳过。`,
-          `${many(unusable, 'picture')} could not be opened and ${unusable === 1 ? 'was' : 'were'} left out.`,
+          '{n} 张图片无法打开，已跳过。',
+          '{n, plural, one {# picture could not be opened and was left out.} other {# pictures could not be opened and were left out.}}',
+          { n: unusable },
         ),
       );
   }
@@ -163,7 +164,7 @@ function Labels({
         options={[
           ['', t('未标记', 'No label')],
           ...names.map((name): [string, string] => [name, pictureName(name)]),
-          [OWN, t('自定义…', 'Your own…')],
+          [OWN, t('自定义…', 'Custom…')],
         ]}
       />
     );
@@ -175,13 +176,13 @@ function Labels({
     <Suggest
       autoFocus={own}
       aria-label={label}
-      placeholder={t('标记图片内容', 'What it shows')}
+      placeholder={tFor('empty field', '标记图片内容', 'What it shows')}
       maxLength={PICTURE.label}
       options={listed ? [] : names.map(pictureName)}
       value={typed ?? (own ? '' : value && pictureName(value))}
       onChange={(text) => {
         setTyped(text);
-        onChange(keptLabel(text));
+        onChange(keptPicture(text));
       }}
       onBlur={done}
       onKeyDown={(event) => {
@@ -221,7 +222,7 @@ export function PictureField({
       <ul className="tiles" {...list}>
         {tiles.map((tile, index) => {
           const { key, state, share } = tile;
-          const name = t(`第 ${index + 1} 张图片`, `Picture ${index + 1}`);
+          const name = t('第 {n} 张图片', 'Picture {n}', { n: index + 1 });
           const at = held?.key === key ? held : null;
           return (
             <li
@@ -239,13 +240,15 @@ export function PictureField({
                 {index === 0 && <span className="chip">{t('封面', 'Cover')}</span>}
                 {!busy && state !== 'reading' && (
                   <Menu
-                    label={t(`${name}的更多操作`, `More for picture ${index + 1}`)}
+                    label={t('第 {n} 张图片的更多操作', 'More for picture {n}', { n: index + 1 })}
                     icon="more"
                     items={[
-                      ...(index ? [{ label: t('设为封面', 'Make it the cover'), icon: 'picture' as const, run: () => move(key, 0) }] : []),
-                      ...(index ? [{ label: t('前移', 'Move earlier'), icon: 'back' as const, run: () => move(key, index - 1) }] : []),
+                      ...(index ? [{ label: t('设为封面', 'Use as cover'), icon: 'picture' as const, run: () => move(key, 0) }] : []),
+                      ...(index
+                        ? [{ label: tFor('picture menu', '前移', 'Move earlier'), icon: 'back' as const, run: () => move(key, index - 1) }]
+                        : []),
                       ...(index < tiles.length - 1
-                        ? [{ label: t('后移', 'Move later'), icon: 'next' as const, run: () => move(key, index + 1) }]
+                        ? [{ label: tFor('picture menu', '后移', 'Move later'), icon: 'next' as const, run: () => move(key, index + 1) }]
                         : []),
                       { label: t('删除', 'Delete'), icon: 'delete', run: () => remove(key), tone: 'danger' },
                     ]}
@@ -257,7 +260,7 @@ export function PictureField({
                 )}
                 {state === 'failed' && (
                   <button type="button" className="again" disabled={busy} onClick={() => onRetry(key)}>
-                    {t('上传失败，重试', 'Not sent. Try again')}
+                    {t('上传失败，重试', 'Upload failed. Try again')}
                   </button>
                 )}
               </div>
@@ -271,7 +274,7 @@ export function PictureField({
               <Icon name="plus" />
               <span>{t('添加图片', 'Add pictures')}</span>
               {!tiles.length && (
-                <span className="sub">{t('可多选、拖入或粘贴', 'Choose several, drop or paste them')}</span>
+                <span className="sub">{t('可多选、拖入或粘贴', 'Choose, drop or paste several')}</span>
               )}
             </button>
           </li>

@@ -4,13 +4,19 @@ import { isRtl } from './i18n';
 
 const scrolls = (box: Element, axis: 'overflowX' | 'overflowY') => /auto|scroll/.test(getComputedStyle(box)[axis]);
 
+// A table or code in notes that goes on sideways keeps the arrows and what is pushed sideways to itself.
+export const goesOn = (target: Element) => {
+  const box = target.closest('.md :is(pre, .wide)');
+  return !!box && box.scrollWidth > box.clientWidth;
+};
+
 // A mouse has only one wheel: over something that scrolls sideways and not up and down, it goes sideways. At either end the page has it
-// back.
+// back, and over notes always, as they are read downwards.
 export function turnWheel() {
   let last = -Infinity;
   const wheel = (event: WheelEvent) => {
     const { deltaX, deltaY, shiftKey, ctrlKey, timeStamp } = event;
-    if (event.defaultPrevented || shiftKey || ctrlKey || Math.abs(deltaX) >= Math.abs(deltaY)) return;
+    if (event.defaultPrevented || shiftKey || ctrlKey || Math.abs(deltaX) >= Math.abs(deltaY) || goesOn(event.target as Element)) return;
     const pause = timeStamp - last;
     last = timeStamp;
     for (let box = event.target as Element | null; box; box = box.parentElement) {

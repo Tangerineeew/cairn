@@ -1,7 +1,7 @@
 import { BOOKING_TYPES, bookingType, partsOf, type BookingTypeId } from '../shared/booking-types.cjs';
 import { said, timesText } from './booking-type';
 import { matching } from './ui';
-import { date, dateRange, daysAfter, monthName, plain, t } from './i18n';
+import { date, dateRange, daysAfter, list, monthName, plain, t } from './i18n';
 import { going, namesOf } from './travelers';
 import type { Candidate, Comparison, ComparisonFields, Filed, Listing, Member } from './api';
 
@@ -50,7 +50,7 @@ export function passes(filter: Filter, one: Listing) {
 export function filterText(filter: Filter) {
   const days = daysIn(filter);
   return [
-    typesOf([], filter).map(({ name }) => said(name)).join(t('、', ', ')),
+    list(typesOf([], filter).map(({ name }) => said(name, 'type'))),
     days && datesOf({ date_from: days[0], date_to: days[1] }),
     filter.undated && t('没有日期', 'No date'),
   ].filter(Boolean).join(' · ');
@@ -77,7 +77,7 @@ export const findable = (all: Listing[], members: Member[]): Found[] =>
     ...one,
     people: one.travelers ? going(one, members) : [],
     text: one.title,
-    finds: [one.type, ...bookingType(one.type).name, daysText(one)].join(' '),
+    finds: [one.type, ...bookingType(one.type).name, said(bookingType(one.type).name, 'type'), daysText(one)].join(' '),
   }));
 
 // First what is found by itself, then what is found by a candidate or a traveler, whom `hit` and `who` name; the archived ones
@@ -89,7 +89,7 @@ export function search(all: Found[], typed: string): Found[] {
   const wider = all.map((one) => ({ ...one, finds: [one.finds, ...one.candidates, namesOf(one.people)].join(' ') }));
   const named = matching(wider, typed).map((one) => {
     if (own.has(one.id)) return one;
-    return { ...one, hit: one.candidates.filter(said).join(t('、', ', ')), who: namesOf(one.people.filter(({ name }) => said(name))) };
+    return { ...one, hit: list(one.candidates.filter(said)), who: namesOf(one.people.filter(({ name }) => said(name))) };
   });
   const place = ({ id, filed_at: at }: Found) => (at ? 2 : 0) + (own.has(id) ? 0 : 1);
   return named.sort((a, b) => place(a) - place(b));

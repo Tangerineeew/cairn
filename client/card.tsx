@@ -6,13 +6,14 @@ import { Given, Others, Scores, Standing } from './score';
 import { halvesOf, judge, longest, memberName, tally, valueIn, type Reason } from './derive';
 import { mapLinks } from './maps';
 import { Contact, contacts } from './contact';
+import { Notes } from './notes';
 import { Site } from './source';
-import { count, notedOn, t } from './i18n';
+import { siteName } from './platforms';
+import { count, inside, notedOn, t, tFor } from './i18n';
 import { criterionName, CriterionIcon, timesLabel } from './booking-type';
 import { whenText } from './comparisons';
 import { timesOf } from './hours';
 import { bookingType } from '../shared/booking-types.cjs';
-import { siteOf } from '../shared/platforms.cjs';
 import { AUTO, isShared, settled } from '../shared/lines.cjs';
 import type { BoardProps } from './context';
 import { LENGTHS } from '../shared/values.cjs';
@@ -74,7 +75,7 @@ export function ChooseButton({
       className={`trek-btn choose ${primary ? 'trek-btn--primary' : 'trek-btn--secondary'}`}
       onClick={() => props.onSelect(candidate)}
     >
-      {filed ? t('添加地点', 'Add place') : candidate.in_trip === 'partial' ? t('继续加入', 'Finish adding') : t('选定', 'Choose')}
+      {filed ? t('添加地点', 'Add place') : candidate.in_trip === 'partial' ? t('继续加入', 'Continue adding') : t('选定', 'Choose')}
     </button>
   );
 }
@@ -115,9 +116,12 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
     { part: 'address', line: AUTO, icon: <Icon name="map" />, label: t('地址', 'Address'), shown: candidate.address },
     ...contacts().map(({ of, ...one }) => {
       const text = of(candidate);
-      return { ...one, line: AUTO, seldom: true, shown: text && <Contact label={one.label} text={text} /> };
+      return { ...one, line: AUTO, seldom: true, shown: text && <Contact part={one.part} text={text} /> };
     }),
-    { part: 'notes', line: AUTO, icon: <Icon name="note" />, label: t('备注', 'Notes'), shown: candidate.notes },
+    {
+      ...{ part: 'notes', line: AUTO, icon: <Icon name="note" />, label: t('备注', 'Notes') },
+      shown: candidate.notes && <Notes text={candidate.notes} />,
+    },
     {
       part: 'website',
       line: AUTO,
@@ -125,7 +129,7 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
       label: t('链接', 'Link'),
       shown: candidate.website && (
         <button type="button" className="link" onClick={website(candidate.website).run}>
-          <Site name={t(...siteOf(candidate.website))} />
+          <Site name={siteName(candidate.website)} />
           <Icon name="open" />
         </button>
       ),
@@ -181,7 +185,7 @@ function Details({ candidate, props, price }: Pick<Props, 'candidate' | 'props' 
                 type="button"
                 key={part}
                 className="unset"
-                aria-label={t(`填写${label}`, `Fill in ${label}`)}
+                aria-label={t('填写{label}', 'Fill in {label}', { label })}
                 onClick={() => onEdit(candidate, part)}
               >
                 {icon}
@@ -245,7 +249,7 @@ export function MoreMenu({
   const { id, name, website: link } = candidate;
   return (
     <Menu
-      label={t(`${name} 的更多操作`, `More for ${name}`)}
+      label={t('{name} 的更多操作', 'More for {name}', { name })}
       icon="more"
       items={[
         { label: t('查看详情', 'View details'), icon: 'expand', run: () => act.open(id) },
@@ -276,7 +280,7 @@ export function Taken({
   return (
     <p className="taken" role="status">
       <span className="grow">
-        {named ? t(`${who}已归档“${name}”`, `${who} archived “${name}”`) : t(`${who}已归档`, `Archived by ${who}`)}
+        {named ? t('{who}已归档“{name}”', '{who} archived “{name}”', { who, name }) : t('{who}已归档', 'Archived by {who}', { who })}
       </span>
       {props.canEdit && (
         <button type="button" className="tool file" onClick={() => act.restore(id)}>
@@ -302,14 +306,19 @@ function ArchiveNote({ candidate, props, act }: Pick<Props, 'candidate' | 'props
   return (
     <div className="meta">
       <p className="sub">
-        <Dots text={`${memberName(props.everyone, candidate.archived_by)} · ${t(`${notedOn(at!)}归档`, notedOn(at!))}`} />
+        <Dots
+          text={[
+            memberName(props.everyone, candidate.archived_by),
+            tFor('archived on', '{date}归档', '{date}', { date: notedOn(at!) }),
+          ].join(' · ')}
+        />
       </p>
       {typed !== null ? (
         <input
           className="trek-input"
           autoFocus
           maxLength={LENGTHS.reason}
-          aria-label={t(`${name} 的归档原因`, `Why ${name} was archived`)}
+          aria-label={t('{name} 的归档原因', 'Why {name} was archived', { name })}
           placeholder={t('说说归档的原因…', 'Say why…')}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
@@ -336,7 +345,7 @@ function ArchiveNote({ candidate, props, act }: Pick<Props, 'candidate' | 'props
           <button
             type="button"
             className="tool danger"
-            aria-label={t(`永久删除 ${name}`, `Delete ${name} permanently`)}
+            aria-label={t('永久删除 {name}', 'Delete {name} permanently', { name })}
             onClick={() => act.remove(id)}
           >
             <Icon name="delete" />
@@ -405,7 +414,7 @@ export const Card = memo(function Card(all: Props) {
   ) : (
     // In a comparison the row itself says so, and offers to fill it in.
     price &&
-    shape !== 'head' && <span className="sub">{t(`${criterionName(price)}未填写`, `No ${criterionName(price).toLowerCase()}`)}</span>
+    shape !== 'head' && <span className="sub">{t('{label}未填写', 'No {label}', { label: inside(criterionName(price)) })}</span>
   );
   const standing =
     refused || average === null ? (
@@ -463,12 +472,12 @@ export const Card = memo(function Card(all: Props) {
           {...(shape !== 'open' && cut(name))}
           aria-label={
             shape === 'open'
-              ? t(`${name}，返回总览`, `${name}, back to overview`)
+              ? t('{name}，返回总览', '{name}, back to overview', { name })
               : shape === 'archived'
-                ? t(`${name}，已归档`, `${name}, archived`)
+                ? t('{name}，已归档', '{name}, archived', { name })
                 : behind
-                  ? t(`翻到 ${name}`, `Turn to ${name}`)
-                  : t(`查看 ${name} 的详情`, `View details of ${name}`)
+                  ? t('翻到 {name}', 'Turn to {name}', { name })
+                  : t('查看 {name} 的详情', 'View details of {name}', { name })
           }
           tabIndex={behind ? -1 : undefined}
           onClick={() => (shape === 'open' ? act.leave(id) : behind ? act.bring(id) : shape !== 'archived' && act.open(id))}
@@ -477,7 +486,7 @@ export const Card = memo(function Card(all: Props) {
           <button
             type="button"
             className="hit zoom"
-            aria-label={t(`放大 ${name} 的图片`, `Enlarge the picture of ${name}`)}
+            aria-label={t('放大 {name} 的图片', 'Enlarge the picture of {name}', { name })}
             onClick={() => act.zoom(id)}
           />
         )}
@@ -485,7 +494,7 @@ export const Card = memo(function Card(all: Props) {
           <button
             type="button"
             className="unset pictures"
-            aria-label={t(`为 ${name} 添加图片`, `Add pictures of ${name}`)}
+            aria-label={t('为 {name} 添加图片', 'Add pictures of {name}', { name })}
             onClick={() => props.onEdit(candidate, 'pictures')}
           >
             <Icon name="picture" />
@@ -503,8 +512,8 @@ export const Card = memo(function Card(all: Props) {
             className="pick"
             aria-label={
               shape === 'head'
-                ? t(`将 ${name} 移出对比`, `Remove ${name} from the comparison`)
-                : t(`选择 ${name}`, `Select ${name}`)
+                ? t('将 {name} 移出对比', 'Remove {name} from the comparison', { name })
+                : t('选择 {name}', 'Select {name}', { name })
             }
             {...pickTip}
             aria-pressed={shape === 'head' || picked}
@@ -519,7 +528,7 @@ export const Card = memo(function Card(all: Props) {
               <button
                 type="button"
                 className="round"
-                aria-label={t(`编辑 ${name}`, `Edit ${name}`)}
+                aria-label={t('编辑 {name}', 'Edit {name}', { name })}
                 {...tip(t('编辑', 'Edit'), 'e')}
                 onClick={() => props.onEdit(candidate)}
               >
@@ -538,7 +547,7 @@ export const Card = memo(function Card(all: Props) {
           />
         )}
         {shape === 'archived' && candidate.archived_at && <ArchiveNote candidate={candidate} props={props} act={act} />}
-        {carried > 1 && <span className="carried">{t(`${carried} 个`, `${carried}`)}</span>}
+        {carried > 1 && <span className="carried">{tFor('held cards', '{n} 个', '{n}', { n: carried })}</span>}
       </div>
     </div>
   );

@@ -11,18 +11,19 @@ export const contacts = (): Contact[] =>
     ([part, icon, label]) => ({ part, icon: <Icon name={icon} />, label, of: (candidate) => candidate[part] }),
   );
 
+export const copyContact = (part: Contact['part'], text: string, beside: HTMLElement) =>
+  copyText(text, beside)
+    ? notify('success', part === 'phone' ? t('已复制电话', 'Phone copied') : t('已复制邮箱', 'Email copied'))
+    : notify('error', t('复制失败，请再点击一次', 'Could not copy. Click again'));
+
 // Copied instead of dialled: the frame TREK runs a plugin in follows neither tel: nor mailto:, and a press on one replaces the whole page
 // with an error (seen in TREK 5.3.1 on 2026-12-31).
-export const Contact = ({ label, text }: { label: string; text: string }) => (
+export const Contact = ({ part, text }: { part: Contact['part']; text: string }) => (
   <button
     type="button"
     className="link"
-    aria-label={t(`复制${label} ${text}`, `Copy ${label.toLowerCase()} ${text}`)}
-    onClick={({ currentTarget }) =>
-      copyText(text, currentTarget)
-        ? notify('success', t(`已复制${label}`, `${label} copied`))
-        : notify('error', t('复制失败，请再点一次', 'Could not copy. Please click again'))
-    }
+    aria-label={part === 'phone' ? t('复制电话 {text}', 'Copy phone {text}', { text }) : t('复制邮箱 {text}', 'Copy email {text}', { text })}
+    onClick={({ currentTarget }) => copyContact(part, text, currentTarget)}
   >
     <span>{text}</span>
     <Icon name="copy" />

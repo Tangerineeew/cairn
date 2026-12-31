@@ -11,12 +11,19 @@ async function main() {
   await fs.rm(out, { recursive: true, force: true });
   await fs.mkdir(path.join(out, 'client'), { recursive: true });
   await fs.copyFile(path.join(root, 'trek-plugin.json'), path.join(out, 'trek-plugin.json'));
-  await fs.copyFile(path.join(root, 'README.md'), path.join(out, 'README.md'));
+  for (const file of ['README.md', 'LICENSE']) await fs.copyFile(path.join(root, file), path.join(out, file));
   await fs.cp(path.join(root, 'docs'), path.join(out, 'docs'), { recursive: true });
   await fs.writeFile(
     path.join(out, 'package.json'),
     JSON.stringify({ name: manifest.id, version: manifest.version, type: 'commonjs' }),
   );
+  await fs.mkdir(path.join(out, 'client/locales'));
+  for (const file of await fs.readdir(path.join(root, 'client/locales'))) {
+    const code = path.basename(file, '.json');
+    const messages = JSON.parse(await fs.readFile(path.join(root, 'client/locales', file), 'utf8'));
+    const script = `(window.cairnMessages??={})[${JSON.stringify(code)}]=${JSON.stringify(messages)};`;
+    await fs.writeFile(path.join(out, `client/locales/${code}.js`), script);
+  }
   await fs.copyFile(path.join(root, 'client/index.html'), path.join(out, 'client/index.html'));
   await build({
     entryPoints: [path.join(root, 'server/index.js')],

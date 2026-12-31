@@ -1,8 +1,19 @@
 import { PLATFORMS, platformOf, siteOf, type Platform, type Region } from '../shared/platforms.cjs';
 import type { BookingTypeId } from '../shared/booking-types.cjs';
-import { plain, t } from './i18n';
+import { language, plain, t } from './i18n';
 
-const nameOf = ({ name: [zh, en] }: Platform) => t(zh, en);
+// Brands are not translated: they go by their Chinese name for whoever reads Simplified Chinese, and by the one in Latin letters.
+const named = ([zh, en]: Platform['name']) => (language() === 'zh-CN' ? zh : en);
+const nameOf = ({ name }: Platform) => named(name);
+export const siteName = (link: string) => named(siteOf(link));
+
+// A source is stored by the name it was offered under to whoever chose it, and read by the one it has for the reader. Any other name, also
+// another one of a platform, is somebody's own and stays as it was written.
+const OFFERED = new Map(PLATFORMS.flatMap((platform) => platform.name.slice(0, 2).map((name) => [name, platform] as const)));
+export function sourceName(source: string) {
+  const platform = OFFERED.get(source);
+  return platform ? nameOf(platform) : source;
+}
 
 const domains = ({ links }: Platform) => links.filter((link) => !/[*/]/.test(link));
 const wordsOf = (platform: Platform) => [...platform.name, ...domains(platform)];
@@ -17,7 +28,7 @@ export const sourceKey = (source: string) => platformNamed(source)?.id ?? plain(
 type Offer = { id: string; text: string; finds: string; head?: string };
 const offer = (name: string, head?: string): Offer => {
   const platform = platformNamed(name);
-  return { id: name, text: name, head, finds: platform ? wordsOf(platform).join(' ') : '' };
+  return { id: name, text: sourceName(name), head, finds: platform ? wordsOf(platform).join(' ') : '' };
 };
 function once(offers: Offer[]) {
   const keys = offers.map(({ id }) => sourceKey(id));
@@ -41,7 +52,7 @@ export function offered(context: Context): Offer[] {
   const { link, used } = context;
   const { local, everywhere } = suiting(context);
   const groups: [string, string[]][] = [
-    [t('来自链接', 'From the link'), link ? [t(...siteOf(link))] : []],
+    [t('来自链接', 'From the link'), link ? [siteName(link)] : []],
     [t('这个对比用过', 'Used in this comparison'), used],
     [t('当地平台', 'Local'), local],
     [t('跨国平台', 'International'), everywhere],

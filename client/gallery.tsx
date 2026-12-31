@@ -3,7 +3,7 @@ import { Dots, Icon, tip } from './ui';
 import { calm } from './motion';
 import { pictureName } from './booking-type';
 import { usePicture } from './pictures';
-import { isRtl, t } from './i18n';
+import { isRtl, labelled, t } from './i18n';
 import type { Candidate, Picture } from './api';
 
 // What a card shows instead of its cover: one of its pictures, or, as '', none that has the label asked for.
@@ -57,7 +57,7 @@ export function Photo({
       <div className="photo">
         <span>
           {pictures.length && lacks
-            ? t(`没有“${pictureName(lacks)}”图片`, `No “${pictureName(lacks)}” picture`)
+            ? t('没有“{label}”图片', 'No “{label}” picture', { label: pictureName(lacks) })
             : t('未添加图片', 'No picture')}
         </span>
       </div>
@@ -105,7 +105,7 @@ export function PictureBar({
       <button
         type="button"
         className={`round turn ${icon}`}
-        aria-label={`${text}${t('：', ': ')}${name}`}
+        aria-label={labelled(text, name)}
         {...tip(text, keyOf(by))}
         onClick={() => onLook(pictures[at + by].id)}
       >
@@ -125,7 +125,7 @@ export function PictureBar({
                 key={picture.id}
                 type="button"
                 tabIndex={-1}
-                aria-label={t(`第 ${index + 1} 张图片`, `Picture ${index + 1}`)}
+                aria-label={t('第 {n} 张图片', 'Picture {n}', { n: index + 1 })}
                 {...(picture.label && tip(pictureName(picture.label)))}
                 aria-pressed={index === at}
                 onClick={() => onLook(picture.id)}
@@ -189,7 +189,7 @@ export function Viewer({
     <dialog
       ref={ref}
       className="viewer"
-      aria-label={t(`${name} 的图片`, `Pictures of ${name}`)}
+      aria-label={t('{name} 的图片', 'Pictures of {name}', { name })}
       onCancel={(event) => {
         event.preventDefault();
         close();

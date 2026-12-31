@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { composing, Dialog, Icon, keyText, MAC } from './ui';
-import { isRtl, t } from './i18n';
+import { t } from './i18n';
+import { goesOn } from './sideways';
+import { arrowOf } from './gallery';
 import manifest from '../trek-plugin.json';
 import type { BoardState } from './use-board';
 
@@ -62,6 +64,7 @@ export function useShortcuts(
     if (event.key === 'Escape' && cancel()) return event.preventDefault();
     if (typing(target)) return;
     const key = keyOf(event);
+    if (/^Arrow(Left|Right)$/.test(key) && goesOn(target)) return;
     const { view, at, picked, row, faces, front, chosen, archived } = board;
     // A key that is held down does its work once; only the arrows go on.
     const once = event.repeat && !key.startsWith('Arrow');
@@ -152,9 +155,9 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
     [['1'], t('总览', 'Overview')],
     [['2'], t('当前候选的详情', 'Details of the current candidate')],
     [['3'], t('对比选中的候选', 'Compare the selected candidates')],
-    [['←', '→'], t('上一个、下一个', 'Previous, next')],
+    [[-1, 1].map((by) => keyText(arrowOf(by))), t('上一个、下一个', 'Previous, next')],
     [
-      ['Shift+ArrowLeft', 'Shift+ArrowRight'].map(keyText),
+      [-1, 1].map((by) => keyText(`Shift+${arrowOf(by)}`)),
       t('在详情中切换图片；在总览和对比中调整顺序', 'In details, turn the pictures; in the overview and a comparison, change the order'),
     ],
     [['Shift+ArrowUp', 'Shift+ArrowDown'].map(keyText), t('在总览中移动一行', 'In the overview, move a row up or down')],
@@ -170,31 +173,30 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
     [['Esc'], t('取消拖动、取消选择或返回', 'Cancel a drag, clear the selection, or go back')],
     [['?'], t('显示快捷键', 'Show shortcuts')],
   ];
-  const corner = isRtl() ? 'right' : 'left';
   const gestures: [string, string, boolean?][] = phone
     ? [
         [
-          t('点顶部的对比名称', 'Tap the name of the comparison at the top'),
+          t('点击顶部的对比名称', 'Tap the name of the comparison at the top'),
           t('切换、搜索或新建对比', 'Switch, search or add comparisons'),
         ],
-        [t('点一个候选', 'Tap a candidate'), t('查看详情', 'View details')],
+        [t('点击一个候选', 'Tap a candidate'), t('查看详情', 'View details')],
         [t('在总览中按住候选再拖动', 'In the overview, hold a candidate, then drag it'), t('调整自己看到的顺序', 'Change the order you see')],
         [
           t('选定了几个时，左右滑动最上面的卡片', 'With several chosen, swipe the card at the top sideways'),
           t('翻看其他已选定的候选', 'See the other chosen candidates'),
         ],
-        [t('点卡片以外的空白处', 'Tap beside the cards'), t('返回总览', 'Back to overview')],
+        [t('点击卡片以外的空白处', 'Tap outside the cards'), t('返回总览', 'Back to overview')],
         [t('在详情中上下拖动图片', 'In details, drag the picture up or down'), t('下一个、上一个候选', 'Next, previous candidate')],
         [t('在详情中左右滑动图片', 'In details, swipe the picture sideways'), t('切换图片', 'Turn the pictures')],
-        [t('在详情中点图片', 'In details, tap the picture'), t('放大图片', 'Enlarge it')],
-        [t('点后面露出的候选', 'Tap a candidate behind the open one'), t('切换到该候选', 'Switch to that candidate')],
+        [t('在详情中点击图片', 'In details, tap the picture'), t('放大图片', 'Enlarge it')],
+        [t('点击后面露出的候选', 'Tap a candidate behind the open one'), t('切换到该候选', 'Switch to that candidate')],
         [t('在对比中按住图片再左右拖动', 'In a comparison, hold a picture, then drag it sideways'), t('调整顺序', 'Change the order')],
         [
           t('在对比中按住图片再拖到底部', 'In a comparison, hold a picture, then drag it to the bottom'),
           t('移出对比', 'Remove from comparison'),
         ],
         [
-          t('按住候选再拖到左下角的废纸篓', `Hold a candidate, then drag it to the basket in the lower ${corner} corner`),
+          t('按住候选再拖到左下角的废纸篓', 'Hold a candidate, then drag it to the trash in the lower left corner'),
           t('归档这个候选', 'Archive it'),
           true,
         ],
@@ -205,7 +207,7 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
           t('选定了几个时，左右拖动最前面的卡片', 'With several chosen, drag the card in front sideways'),
           t('翻看其他已选定的候选', 'See the other chosen candidates'),
         ],
-        [t('点击卡片以外的空白处', 'Click beside the cards'), t('返回总览', 'Back to overview')],
+        [t('点击卡片以外的空白处', 'Click outside the cards'), t('返回总览', 'Back to overview')],
         [
           t('在详情中左右拖动图片，或用触控板横向滑动', 'In details, drag the picture or swipe sideways'),
           t('上一个、下一个候选', 'Previous, next candidate'),
@@ -213,7 +215,7 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
         [t('在详情中点击图片', 'In details, click the picture'), t('放大图片', 'Enlarge it')],
         [t('在对比中左右拖动图片', 'In a comparison, drag a picture sideways'), t('调整顺序', 'Change the order')],
         [t('在对比中将图片拖到底部', 'In a comparison, drag a picture to the bottom'), t('移出对比', 'Remove from comparison')],
-        [t('将候选拖到左下角的废纸篓', `Drag a candidate to the basket in the lower ${corner} corner`), t('归档这个候选', 'Archive it'), true],
+        [t('将候选拖到左下角的废纸篓', 'Drag a candidate to the trash in the lower left corner'), t('归档这个候选', 'Archive it'), true],
       ];
   const list = (lines: { how: ReactNode; does: string; edits?: boolean }[], kind: string) => (
     <dl className={kind}>
@@ -239,7 +241,7 @@ export function Shortcuts({ phone, canEdit, onClose }: { phone: boolean; canEdit
       <p className="sub">
         {t(
           '归档对所有成员生效，归档的候选不参与最低价、排序和打分统计。对比时，最低价只在所选候选中标出。',
-          'Archiving applies to everyone and leaves a candidate out of prices, order and scoring. In a comparison, the lowest price is among the selected candidates only.',
+          'Archiving applies to everyone. An archived candidate no longer counts for the lowest price, the order or the scores. In a comparison, the lowest price is marked among the selected candidates only.',
         )}
       </p>
       {!phone &&

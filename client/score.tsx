@@ -3,7 +3,7 @@ import { Avatar, colourOf, composing, Count, Icon } from './ui';
 import { said as inWords } from './booking-type';
 import { bookingType } from '../shared/booking-types.cjs';
 import { lanes, tally } from './derive';
-import { count, t } from './i18n';
+import { clauses, count, t, tFor } from './i18n';
 import type { BoardProps } from './context';
 import { LENGTHS } from '../shared/values.cjs';
 import type { Candidate, Member } from './api';
@@ -21,17 +21,17 @@ export function Standing({ candidate, members, rest }: { candidate: Candidate; m
   return (
     <span className="standing">
       {average !== null && (refused || !rest) && (
-        <b>{t(`平均 ${count(average, 1)}`, `Average ${count(average, 1)}`)}</b>
+        <b>{t('平均 {score}', 'Average {score}', { score: count(average, 1) })}</b>
       )}
       <span className="sub">
-        {t(`${members.length} 人中 ${scored} 人已打分`, `${scored} of ${members.length} scored`)}
+        {t('{all} 人中 {n} 人已打分', '{n} of {all} scored', { all: members.length, n: scored })}
       </span>
       {refused && !rest && <span className="chip bad">{t('有人不接受', 'Someone objects')}</span>}
     </span>
   );
 }
 
-const meaning = (score: number, top: string) => (score === 0 ? t('不接受', 'No') : score === 10 ? top : '');
+const meaning = (score: number, top: string) => (score === 0 ? tFor('score of 0', '不接受', 'No') : score === 10 ? top : '');
 
 // One after another for each candidate, so an earlier score never arrives last and a reason never outruns its score.
 const lines = new Map<string, Promise<unknown>>();
@@ -48,7 +48,7 @@ export function Scores({ candidate, props, dense }: { candidate: Candidate; prop
   const { members } = props;
   const mine = candidate.opinions.find(({ user_id }) => user_id === props.me);
   const me = members.find(({ id }) => id === props.me);
-  const top = inWords(bookingType(props.comparison.type).top);
+  const top = inWords(bookingType(props.comparison.type).top, 'top score');
   // What the hand is on, kept apart from what is stored, so a refresh meanwhile cannot move it.
   const [draft, setDraft] = useState<number | null>(null);
   const holding = useRef(false);
@@ -91,7 +91,7 @@ export function Scores({ candidate, props, dense }: { candidate: Candidate; prop
 
   // The owner of the trip, looking after one that is for others.
   if (!me) return null;
-  const said = score === null ? t('未打分', 'Not scored') : t(`${score} 分`, `${score} out of 10`);
+  const said = score === null ? t('未打分', 'Not scored') : t('{n} 分', '{n} out of 10', { n: score });
   return (
     <div className="scores" style={SIZES}>
       <div className="myscore">
@@ -107,10 +107,7 @@ export function Scores({ candidate, props, dense }: { candidate: Candidate; prop
           <button
             type="button"
             className="link"
-            aria-label={t(
-              `清除你给 ${candidate.name} 的分数和理由`,
-              `Clear your score and reason for ${candidate.name}`,
-            )}
+            aria-label={t('清除你给 {name} 的分数和理由', 'Clear your score and reason for {name}', { name: candidate.name })}
             onClick={() => {
               touch(null);
               unsaved.delete(candidate.id);
@@ -157,11 +154,8 @@ export function Scores({ candidate, props, dense }: { candidate: Candidate; prop
           max={10}
           step={1}
           value={score ?? 5}
-          aria-label={t(
-            `给 ${candidate.name} 打分，0 是不接受，10 是${top}`,
-            `Score ${candidate.name}, 0 is no, 10 is ${top}`,
-          )}
-          aria-valuetext={[said, score !== null && meaning(score, top)].filter(Boolean).join(t('，', ', '))}
+          aria-label={t('给 {name} 打分，0 是不接受，10 是{top}', 'Score {name}, 0 is no, 10 is {top}', { name: candidate.name, top })}
+          aria-valuetext={clauses([said, score !== null && meaning(score, top)])}
           onChange={(event) => {
             // Keys and screen readers have no release, so a short pause stands in for it.
             const value = Number(event.target.value);
@@ -181,7 +175,7 @@ function MyReason({ candidate, props, saved }: { candidate: Candidate; props: Bo
     <input
       className="trek-input"
       maxLength={LENGTHS.reason}
-      aria-label={t(`${candidate.name} 的打分理由`, `Reason for your score for ${candidate.name}`)}
+      aria-label={t('{name} 的打分理由', 'Reason for your score for {name}', { name: candidate.name })}
       placeholder={t('说说你的想法…', 'Add a thought…')}
       value={reason ?? saved ?? ''}
       onChange={(event) => {
@@ -213,7 +207,7 @@ export function Given({ candidate, members }: { candidate: Candidate; members: M
   });
   if (!given.length) return null;
   return (
-    <ul className="given" aria-label={t('大家的打分', 'Scores')}>
+    <ul className="given" aria-label={tFor('of everyone', '大家的打分', 'Scores')}>
       {given.map(({ member, score }) => (
         <li key={member.id}>
           <Avatar member={member} />
@@ -267,12 +261,9 @@ export function Others({ candidate, props, folds }: { candidate: Candidate; prop
       {folds ? (
         <details>
           <summary
-            aria-label={t(
-              `其他人给 ${candidate.name} 的分数和理由`,
-              `Scores and reasons of the others for ${candidate.name}`,
-            )}
+            aria-label={t('其他人给 {name} 的分数和理由', 'Other people\'s scores and reasons for {name}', { name: candidate.name })}
           >
-            {t('其他人的分数和理由', 'Scores and reasons of the others')}
+            {t('其他人的分数和理由', 'Other people\'s scores and reasons')}
             <Count of={dots.length} />
             <Icon name="down" />
           </summary>

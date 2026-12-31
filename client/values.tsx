@@ -1,11 +1,28 @@
 import { Dates, Dots, Field, Fields, Fold, Foot, Input, Segmented, Select, Stepper, Tick, Words, type Option } from './ui';
 import { nights, priced, taxed, type Reason, type Verdict } from './derive';
-import { RatingRing, StarInput, Stars } from './marks';
-import { aboutCurrency, asNumber, count, date, dateRange, daysSince, many, moment, money, notedOn, t, typedNumber } from './i18n';
+import { RatingRing, reviewsText, StarInput, Stars } from './marks';
+import {
+  aboutCurrency,
+  around,
+  asNumber,
+  clauses,
+  count,
+  date,
+  dateRange,
+  daysSince,
+  labelled,
+  list,
+  money,
+  notedOn,
+  recordedAt,
+  t,
+  tFor,
+  typedNumber,
+} from './i18n';
 import { criterionName, CriterionIcon, optionName } from './booking-type';
 import { Chips, TagPicker } from './tags';
 import { Site, SourceInput, type Sources } from './source';
-import { sourceKey } from './platforms';
+import { sourceKey, sourceName } from './platforms';
 import { isLink } from './shared-place';
 import type { ReactNode } from 'react';
 import { checkValue, LENGTHS, MAX_SCORE, SELECTABLE, type Tax } from '../shared/values.cjs';
@@ -16,24 +33,24 @@ const STALE_DAYS = 3;
 
 const withTax = () => t('含税费', 'Taxes included');
 
-export const guestsText = (guests: number) => t(`${guests} 人`, many(guests, 'guest'));
-const roomsText = (rooms: number) => t(`${rooms} 间`, many(rooms, 'room'));
+export const guestsText = (n: number) => t('{n} 人', '{n, plural, one {# guest} other {# guests}}', { n });
+const roomsText = (n: number) => t('{n} 间', '{n, plural, one {# room} other {# rooms}}', { n });
 
 // Why a price does not compete, short enough to stand beside it on a card.
 function reasonText(reason: Reason, price: Money) {
   const { guests, rooms } = price;
   return {
-    dates: t('日期不同', 'other dates'),
-    guests: guests ? guestsText(guests) : t('人数未填', 'no guests'),
-    rooms: rooms ? roomsText(rooms) : t('房间数未填', 'no rooms'),
-    tax: taxed(price) ? t('含税费', 'with tax') : t('未注明税费', 'tax not stated'),
-    rate: t('缺少汇率', 'no rate'),
+    dates: t('日期不同', 'different dates'),
+    guests: guests ? guestsText(guests) : t('人数未填', 'guests not set'),
+    rooms: rooms ? roomsText(rooms) : t('房间数未填', 'rooms not set'),
+    tax: taxed(price) ? t('含税费', 'taxes included') : t('未注明税费', 'taxes not stated'),
+    rate: t('缺少汇率', 'no exchange rate'),
   }[reason];
 }
 
 const lowest = () => t('最低价', 'lowest');
-const unshared = () => t('人数未填，无法换算', 'no guests to convert by');
-const notRanked = () => t('不参与最低价：', 'Not ranked: ');
+const unshared = () => t('人数未填，无法换算', 'guests not set, cannot convert');
+const notRanked = () => t('不参与最低价', 'Not ranked');
 
 const each = () => t('每人', 'per person');
 const basisNames = (): [Basis, string][] => [
@@ -82,16 +99,13 @@ function PriceDetails({
   const parts: ReactNode[] = [];
   if (count > 1)
     parts.push(
-      t(
-        `每晚 ${money(amount / count, price.currency)}`,
-        `${money(amount / count, price.currency)} a night`,
-      ),
+      t('每晚 {price}', '{price} a night', { price: money(amount / count, price.currency) }),
     );
   if (people && people > 1)
     parts.push(
       basis === 'person'
-        ? t(`${people} 人共 ${money(amount * people, price.currency)}`, `${money(amount * people, price.currency)} for ${people}`)
-        : t(`每人 ${money(amount / people, price.currency)}`, `${money(amount / people, price.currency)} each`),
+        ? t('{n} 人共 {price}', '{price} for {n}', { n: people, price: money(amount * people, price.currency) })
+        : t('每人 {price}', '{price} each', { price: money(amount / people, price.currency) }),
     );
   if (taxed(price)) parts.push(withTax());
   if (price.source) parts.push(<Site name={price.source} />);
@@ -106,18 +120,17 @@ function PriceDetails({
         </div>
       )}
       {price.at && age < STALE_DAYS && (
-        <div className="sub">{t(`记录于${moment(price.at)}`, `recorded ${moment(price.at)}`)}</div>
+        <div className="sub">{recordedAt(price.at)}</div>
       )}
       {age >= STALE_DAYS && (
-        <span className="chip warn">{t(`价格记录于 ${age} 天前`, `price from ${many(age, 'day')} ago`)}</span>
+        <span className="chip warn">{t('价格记录于 {n} 天前', 'price from {n, plural, one {# day} other {# days}} ago', { n: age })}</span>
       )}
       {reasons.includes('dates') && price.from && price.to && (
         <div className="sub">{dateRange(price.from, price.to)}</div>
       )}
       {reasons.length > 0 && (
         <span className="chip warn">
-          {notRanked()}
-          {reasons.map((reason) => reasonText(reason, price)).join(t('、', ', '))}
+          {labelled(notRanked(), list(reasons.map((reason) => reasonText(reason, price))))}
         </span>
       )}
     </>
@@ -134,7 +147,7 @@ export function PriceNote({ criterion, price, verdict, view, guests }: Noted) {
   if (!reason && !other) return null;
   return (
     <span className="chip note">
-      {!other && <span className="hide">{notRanked()}</span>}
+      {!other && <span className="hide">{labelled(notRanked(), '')}</span>}
       {other ? unshared() : reasonText(reason, price)}
     </span>
   );
@@ -231,19 +244,19 @@ export function plainValue(criterion: Criterion, value: Value): string {
         price.guests ? guestsText(price.guests) : '',
         criterion.basis === 'person' ? each() : '',
         taxed(price) ? withTax() : '',
-        price.source ? t(`来自 ${price.source}`, `on ${price.source}`) : '',
-        price.at ? t(`记录于${notedOn(price.at)}`, `recorded ${notedOn(price.at)}`) : '',
+        price.source ? t('来自 {site}', 'on {site}', { site: sourceName(price.source) }) : '',
+        price.at ? t('记录于{date}', 'recorded {date}', { date: notedOn(price.at) }) : '',
       ].filter(Boolean);
-      return `${money(price.amount, price.currency)}${t('（', ' (')}${parts.join(t('，', ', '))}${t('）', ')')}`;
+      return t('{price}（{details}）', '{price} ({details})', { price: money(price.amount, price.currency), details: clauses(parts) });
     }
     case 'rating': {
       const { score, max, count: reviews, source } = value as RatingValue;
-      return [`${score} / ${max}`, reviews ? t(`${count(reviews)} 条`, many(reviews, 'review')) : '', source ?? '']
+      return [`${score} / ${max}`, reviews ? reviewsText(reviews) : '', source ? sourceName(source) : '']
         .filter(Boolean)
         .join(' · ');
     }
     case 'stars':
-      return t(`${value} 星`, many(value as number, 'star'));
+      return t('{n} 星', '{n, plural, one {# star} other {# stars}}', { n: value as number });
     case 'bool':
       return value ? t('是', 'Yes') : t('否', 'No');
     case 'date':
@@ -253,7 +266,7 @@ export function plainValue(criterion: Criterion, value: Value): string {
     case 'choice':
       return optionName(criterion, String(value));
     case 'tags':
-      return (value as string[]).map((option) => optionName(criterion, option)).join(t('、', ', '));
+      return list((value as string[]).map((option) => optionName(criterion, option)));
     default:
       return String(value);
   }
@@ -349,18 +362,18 @@ function ratingProblem(draft: Draft, named: boolean): Problem | undefined {
   const [score, max, reviews] = [draft.score, draft.max, draft.count].map(asNumber);
   const typed = (name: string) => !!draft[name].trim();
   if (!['score', 'max', 'count'].some(typed) && (named || !typed('source'))) return undefined;
-  if (!typed('score')) return { text: t('请填写得分', 'Write the score'), parts: ['score'] };
-  if (!typed('max')) return { text: t('请填写满分', 'Write what it is out of'), parts: ['max'] };
-  if (score === null || score < 0) return { text: t('请填写数字', 'Write a number'), parts: ['score'] };
-  if (max === null) return { text: t('请填写数字', 'Write a number'), parts: ['max'] };
+  if (!typed('score')) return { text: t('请填写得分', 'Enter the score'), parts: ['score'] };
+  if (!typed('max')) return { text: t('请填写满分', 'Enter the maximum score'), parts: ['max'] };
+  if (score === null || score < 0) return { text: t('请填写数字', 'Enter a number'), parts: ['score'] };
+  if (max === null) return { text: t('请填写数字', 'Enter a number'), parts: ['max'] };
   if (max <= 0 || max > MAX_SCORE)
     return {
-      text: t(`满分须大于 0，最多 ${MAX_SCORE}`, `What it is out of is more than 0 and up to ${MAX_SCORE}`),
+      text: t('满分须大于 0，最多 {max}', 'The maximum must be more than 0 and no more than {max}', { max: String(MAX_SCORE) }),
       parts: ['max'],
     };
-  if (score > max) return { text: t('得分不能超过满分', 'The score cannot be more than what it is out of'), parts: ['score'] };
+  if (score > max) return { text: t('得分不能超过满分', 'The score cannot be higher than the maximum'), parts: ['score'] };
   if (typed('count') && !(Number.isInteger(reviews) && reviews! >= 0))
-    return { text: t('评价条数应为整数', 'The number of reviews is a whole number'), parts: ['count'] };
+    return { text: t('评价条数应为整数', 'The number of reviews must be a whole number'), parts: ['count'] };
   return undefined;
 }
 
@@ -371,29 +384,29 @@ function priceProblem(draft: Draft, booking: BookingType): Problem | undefined {
   const fits = (part: Partial<Money>) => checkValue({ type: 'money', options: [] }, { ...free, ...part }) !== undefined;
   if (draft.amount.trim() && (amount === null || !fits({ amount })))
     return {
-      text: (amount ?? 0) < 0 ? t('金额不能是负数', 'An amount cannot be less than 0') : numberProblem(amount),
+      text: (amount ?? 0) < 0 ? t('金额不能是负数', 'The amount cannot be negative') : numberProblem(amount),
       parts: ['amount'],
     };
   const counts = Object.entries({ guests, rooms })
     .filter(([name, value]) => draft[name].trim() && (value === null || !fits({ [name]: value })))
     .map(([name]) => name);
-  if (counts.length) return { text: t('请填写 1 到 99', 'From 1 to 99'), parts: counts };
+  if (counts.length) return { text: t('请填写 1 到 99', 'Enter a number from 1 to 99'), parts: counts };
   if (datesFit(booking, draft.from, draft.to)) return undefined;
   return {
     text: booking.stay
       ? t('退房日须晚于入住日', 'Check-out must be after check-in')
-      : t('结束日期不能早于开始日期', 'The end cannot be before the start'),
+      : t('结束日期不能早于开始日期', 'The end date cannot be before the start date'),
     parts: ['to'],
   };
 }
 const numberProblem = (value: number | null) =>
-  value === null ? t('请填写数字', 'Write a number') : t('数字超出范围', 'This number is out of range');
+  value === null ? t('请填写数字', 'Enter a number') : t('数字超出范围', 'This number is out of range');
 
 export const linkProblem = (text: string) =>
   !isLink(text)
-    ? t('请填写以 http:// 或 https:// 开头的完整链接', 'Write a full link that starts with http:// or https://')
+    ? t('请填写以 http:// 或 https:// 开头的完整链接', 'Enter a full link that starts with http:// or https://')
     : text.trim().length > LENGTHS.url
-      ? t(`链接最多 ${LENGTHS.url} 个字符`, `A link takes up to ${LENGTHS.url} characters`)
+      ? t('链接最多 {max} 个字符', 'A link can have up to {max} characters', { max: String(LENGTHS.url) })
       : undefined;
 
 // An empty field is never a problem.
@@ -445,15 +458,16 @@ export function ValueInput({
   );
   const from = (label: string) => (
     <span className="source">
-      {t('来自', 'on')}
-      <SourceInput label={label} sources={sources} value={draft.source} onChange={put('source')} />
+      {around(tFor('field', '来自{site}', 'on {site}'), {
+        site: <SourceInput label={label} sources={sources} value={draft.source} onChange={put('source')} />,
+      })}
     </span>
   );
   if (type === 'money') {
     const summary = [
-      draft.from && draft.to ? dateRange(draft.from, draft.to) : t('日期未填', 'no dates'),
+      draft.from && draft.to ? dateRange(draft.from, draft.to) : t('日期未填', 'dates not set'),
       ...(asks.includes('guests')
-        ? [draft.guests ? guestsText(asNumber(draft.guests) ?? 0) : t('人数未填', 'no guests')]
+        ? [draft.guests ? guestsText(asNumber(draft.guests) ?? 0) : t('人数未填', 'guests not set')]
         : []),
       ...(draft.rooms ? [roomsText(asNumber(draft.rooms) ?? 0)] : []),
     ];
@@ -468,10 +482,10 @@ export function ValueInput({
           <Select search label={t('币种', 'Currency')} value={draft.currency} options={currencies} onChange={put('currency')} />
           <span className="sub">{person ? each() : t('总额', 'in total')}</span>
           <Tick label={withTax()} checked={draft.tax === 'included'} onChange={(checked) => put('tax')(checked ? 'included' : 'unknown')} />
-          {from(t('价格来源', 'Site the price is from'))}
+          {from(t('价格来源', 'Price source'))}
         </Fields>
         {!person && (
-          <Fold label={t('价格条件', 'Holds for')} holds={summary} open={!!problem && !told('amount')}>
+          <Fold label={t('价格条件', 'Price terms')} holds={summary} open={!!problem && !told('amount')}>
             <div className="row">
               <Dates
                 nights={stay}
@@ -516,11 +530,12 @@ export function ValueInput({
           <Foot error={told('score', 'max')} />
         </span>
         <span>
-          {input('count', { kind: 'count', 'aria-label': t('评价条数', 'Number of reviews') })}
-          {t('条评价', asNumber(draft.count) === 1 ? 'review' : 'reviews')}
+          {around(t('{count} 条评价', '{n, plural, one {{count} review} other {{count} reviews}}', { n: asNumber(draft.count) ?? 0 }), {
+            count: input('count', { kind: 'count', 'aria-label': t('评价条数', 'Number of reviews') }),
+          })}
           <Foot error={told('count')} />
         </span>
-        {from(t('评分来源', 'Site the rating is from'))}
+        {from(t('评分来源', 'Rating source'))}
       </Fields>
     );
   if (type === 'bool')

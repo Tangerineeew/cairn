@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { notify } from './ui';
 import { memberName, unarchived } from './derive';
 import { post, type Candidate, type Comparison, type Filing, type Member } from './api';
-import { many, t } from './i18n';
+import { list, quoted, sentences, t } from './i18n';
 import { goesRound, moved, type View } from './engine';
 import { chosenText } from './chosen';
 import type { Undoable } from './use-shelf';
@@ -102,15 +102,15 @@ export function useBoard({
   // Those of a comparison as they are now, or as they were `then` when it is no longer open or the filter hides it.
   const among = (then: Comparison, ids: string[]) =>
     (then.id === stored.id && candidates.length ? candidates : then.candidates).filter(({ id }) => ids.includes(id));
-  const several = (all: Candidate[]) =>
-    all.length > 1 ? t(` ${all.length} 个候选`, many(all.length, 'candidate')) : t(`“${all[0].name}”`, `“${all[0].name}”`);
   function tellArchived(ids: string[], then = comparison) {
     const all = among(then, ids);
     if (!all.length) return;
     const who = memberName(members, all[0].archived_by);
     notify(
       'success',
-      t(`${who}已归档${several(all)}`, `${who} archived ${several(all)}`),
+      all.length > 1
+        ? t('{who}已归档 {n} 个候选', '{who} archived {n, plural, one {# candidate} other {# candidates}}', { who, n: all.length })
+        : t('{who}已归档“{name}”', '{who} archived “{name}”', { who, name: all[0].name }),
       canEdit ? { label: t('恢复', 'Restore'), run: () => latest.current.restore(ids, then) } : undefined,
     );
   }
@@ -170,8 +170,12 @@ export function useBoard({
     if (!mine.length) return tellArchived(ids);
     const step: Step = { at: Date.now(), of: comparison, action: 'archive', ids: mine, before: now, reasons: {} };
     history.current.push(step);
-    const names = several(among(comparison, mine));
-    notify('success', t(`已归档${names}`, `Archived ${names}`), undoable(step));
+    const told = among(comparison, mine);
+    const text =
+      told.length > 1
+        ? t('已归档 {n} 个候选', 'Archived {n, plural, one {# candidate} other {# candidates}}', { n: told.length })
+        : t('已归档“{name}”', 'Archived “{name}”', { name: told[0].name });
+    notify('success', text, undoable(step));
     const answer = await sendArchive(mine);
     if (!answer) return forget(mine, (other) => other === step);
     // Somebody else was first: their record stands, and it is not mine to undo.
@@ -190,10 +194,13 @@ export function useBoard({
     history.current.push(step);
     notify(
       'success',
-      t(
-        `已恢复${several(gone)}，分数和理由均已保留`,
-        `Restored ${several(gone)} with ${back.length > 1 ? 'their' : 'its'} scores and reasons`,
-      ),
+      gone.length > 1
+        ? t(
+            '已恢复 {n} 个候选，分数和理由均已保留',
+            'Restored {n, plural, one {# candidate} other {# candidates}} with their scores and reasons',
+            { n: gone.length },
+          )
+        : t('已恢复“{name}”，分数和理由均已保留', 'Restored “{name}” with its scores and reasons', { name: gone[0].name }),
       undoable(step),
     );
     if (!(await sendRestore(back))) forget(back, (other) => other === step);
@@ -215,7 +222,11 @@ export function useBoard({
     step.undoing = true;
     if (action === 'archive' && before.of === stored.id && (before.view === view || view === 'overview'))
       setScreen({ ...before, view });
-    notify('success', t(`已撤销：${several(all).trim()}`, `Undone: ${several(all)}`));
+    const undid =
+      all.length > 1
+        ? t('已撤销：{n} 个候选', 'Undone: {n, plural, one {# candidate} other {# candidates}}', { n: all.length })
+        : t('已撤销：“{name}”', 'Undone: “{name}”', { name: all[0].name });
+    notify('success', undid);
     const undone = await (action === 'archive' ? sendRestore(ids) : sendArchive(ids, reasons));
     if (undone) history.current = history.current.filter((other) => other !== step);
     else step.undoing = false;
@@ -224,11 +235,11 @@ export function useBoard({
   async function remove(id: string) {
     const { name, in_trip: inTrip } = find(id)!;
     const sure = await window.trek.confirm({
-      title: t(`永久删除“${name}”？`, `Delete “${name}” permanently?`),
-      message: t(
-        `所有成员对它的分数和理由也会删除，无法恢复。${inTrip === 'none' ? '' : '行程中的内容会保留。'}`,
-        `Everyone's scores and reasons for it go too. This cannot be undone.${inTrip === 'none' ? '' : ' What is in the trip stays.'}`,
-      ),
+      title: t('永久删除“{name}”？', 'Delete “{name}” permanently?', { name }),
+      message: sentences([
+        t('所有成员对它的分数和理由也会删除，无法恢复。', 'Everyone\'s scores and reasons for it are deleted too. This cannot be undone.'),
+        inTrip !== 'none' && t('行程中的内容会保留。', 'Anything already in the trip stays.'),
+      ]),
       confirmLabel: t('永久删除', 'Delete permanently'),
       cancelLabel: t('取消', 'Cancel'),
       danger: true,
@@ -237,7 +248,7 @@ export function useBoard({
     try {
       removed.current.add(id);
       await post('delete-candidate', trip, { id });
-      notify('success', t(`已永久删除“${name}”`, `Deleted “${name}” permanently`));
+      notify('success', t('已永久删除“{name}”', 'Deleted “{name}” permanently', { name }));
     } catch (failure) {
       removed.current.delete(id);
       notify('error', (failure as Error).message);
@@ -263,8 +274,9 @@ export function useBoard({
       notify(
         'success',
         t(
-          `“${deleted.join('”、“')}”已被永久删除`,
-          `“${deleted.join('”, “')}” ${deleted.length > 1 ? 'were' : 'was'} deleted permanently`,
+          '{names}已被永久删除',
+          '{n, plural, one {{names} was deleted permanently} other {{names} were deleted permanently}}',
+          { names: list(deleted.map(quoted)), n: deleted.length },
         ),
       );
     const taken = stored.candidates
@@ -328,7 +340,7 @@ export function useBoard({
       const next = going.length ? place(going, to) : undefined;
       if (!next) return;
       const { name } = find(going[0])!;
-      setTold(t(`${name}：第 ${to + 1} 个，共 ${next.length} 个`, `${name}: ${to + 1} of ${next.length}`));
+      setTold(t('{name}：第 {at} 个，共 {n} 个', '{name}: {at} of {n}', { name, at: to + 1, n: next.length }));
     },
     // What is chosen by now, in words.
     said: () => title,

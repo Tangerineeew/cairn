@@ -42,4 +42,4 @@ export function divide(area: Area, { phone, room, least, gap, wide, chosen, rest
   };
 }
 
-export const chosenText = () => t(`恭喜，这个${manifest.name}已经完成了！`, `Congratulations, this ${manifest.name} is complete!`);
+export const chosenText = () => t('恭喜，这个{app}已经完成了！', 'Congratulations, this {app} is complete!', { app: manifest.name });

@@ -7,11 +7,12 @@ import { Card, type Act, type Shape } from './card';
 import { CompareRows, CompareTable } from './compare';
 import { BAR, BASKET, Engine, goesRound, LABEL, LEDGE, NAME, REACH, readsDown, type Rect } from './engine';
 import { project, QUICK, Speed } from './motion';
+import { goesOn } from './sideways';
 import { judge, unarchived } from './derive';
 import { cardButton, useShortcuts } from './shortcuts';
 import { Confetti, useShow } from './show';
 import { SortMenu } from './sort-menu';
-import { isRtl, many, t } from './i18n';
+import { isRtl, t, tFor } from './i18n';
 import type { Candidate } from './api';
 import type { BoardProps } from './context';
 import type { BoardState } from './use-board';
@@ -529,7 +530,7 @@ export function Board({
     const element = root.current!;
     let idle = 0;
     const wheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || goesOn(event.target as Element)) return;
       if (view !== 'details' && !(event.target as Element).closest('[data-lead]')) return;
       event.preventDefault();
       window.clearTimeout(idle);
@@ -597,7 +598,7 @@ export function Board({
             <Menu
               label={t('添加候选到对比', 'Add a candidate to the comparison')}
               icon="plus"
-              text={phone ? undefined : t('添加候选到对比', 'Add candidate')}
+              text={phone ? undefined : tFor('to compare', '添加候选到对比', 'Add to comparison')}
               items={active
                 .filter(({ id }) => !picked.includes(id))
                 .map(({ id, name }) => ({ label: name, run: () => board.pick(id) }))}
@@ -606,12 +607,12 @@ export function Board({
           {canEdit && <SettingsButton onClick={() => props.onSettings()} />}
           <button type="button" className="tool quiet" onClick={board.clear}>
             <Icon name="close" />
-            {t('清空对比', phone ? 'Clear' : 'Clear comparison')}
+            {t('取消选择', 'Clear selection')}
           </button>
         </>
       )}
       {view === 'archive' && (
-        <b>{t('归档', 'Archive')}</b>
+        <b>{tFor('place', '归档', 'Archive')}</b>
       )}
     </div>
   );
@@ -750,7 +751,7 @@ export function Board({
         )}
         {view === 'archive' && !archived.length && (
           <div className="nothing">
-            <h2>{t('还没有归档的候选', 'No candidates are archived')}</h2>
+            <h2>{t('还没有归档的候选', 'No archived candidates')}</h2>
             <p className="sub">
               {t('归档的候选会保留在这里，可随时恢复。', 'Archived candidates stay here and can be restored at any time.')}
             </p>
@@ -780,7 +781,7 @@ export function Board({
             <Thumbs of={picked.map((id) => named(id)!)} trip={props.trip} />
           </button>
           <span className="grow" role="status">
-            <span className={phone ? 'hide' : undefined}>{t(`已选 ${picked.length} 个`, `${picked.length} selected`)}</span>
+            <span className={phone ? 'hide' : undefined}>{t('已选 {n} 个', '{n} selected', { n: picked.length })}</span>
           </span>
           {picked.length < row.length && !phone && (
             <button type="button" className="tool" onClick={board.pickAll}>
@@ -842,7 +843,11 @@ export function Board({
           type="button"
           className="basket"
           data-over={drag?.over || undefined}
-          aria-label={t(`打开归档，${archived.length} 个候选`, `Open the archive, ${many(archived.length, 'candidate')}`)}
+          aria-label={t(
+            '打开归档，{n} 个候选',
+            'Open the archive, {n, plural, one {# candidate} other {# candidates}}',
+            { n: archived.length },
+          )}
           {...tip(t('打开归档的候选', 'Open the archived candidates'), 's')}
           onClick={board.browse}
         >
@@ -915,7 +920,7 @@ function Pager({ ids, at, name, onStep }: { ids: string[]; at: string; name?: st
         </span>
         {name && (
           <span className="hide">
-            {t(`已选定 ${ids.length} 个，第 ${place + 1} 个：${name}`, `${place + 1} of ${ids.length} chosen: ${name}`)}
+            {t('已选定 {n} 个，第 {at} 个：{name}', 'Chosen {at} of {n}: {name}', { n: ids.length, at: place + 1, name })}
           </span>
         )}
       </span>
@@ -952,8 +957,8 @@ const CompareButton = ({ count, onClick }: { count: number; onClick: () => void 
   <button
     type="button"
     className="trek-btn trek-btn--primary"
-    aria-label={t(`对比 ${count} 个候选`, `Compare ${many(count, 'candidate')}`)}
-    {...tip(t('对比选中的候选', 'Compare the selected ones'), '3')}
+    aria-label={t('对比 {n} 个候选', 'Compare {n, plural, one {# candidate} other {# candidates}}', { n: count })}
+    {...tip(t('对比选中的候选', 'Compare selected candidates'), '3')}
     onClick={onClick}
   >
     <Icon name="compare" />

@@ -1299,10 +1299,12 @@ test('another try moves only what Cairn sent', async (t) => {
     const world = await setup(t);
     const { candidateId, read } = await withCandidate(world, { ...STAY, type });
     const trip = world.trips[TRIP];
-    const select = (start, end) =>
-      world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, start_day_id: start, end_day_id: end });
+    const select = (start, end, notes = 'Total: 54,400\n\nN') =>
+      world.post(OWNER, 'select', { candidate_id: candidateId, ...PLAN, notes, start_day_id: start, end_day_id: end });
     world.fault = { at: fault[0], when: fault[1] };
-    assert.equal((await select(102, 104)).error, 'failed', step);
+    // Cairn once wrote notes without the blank line. What it sent then is still known as its own.
+    const before = 'Total: 54,400\nN';
+    assert.equal((await select(102, 104, before)).error, 'failed', step);
     change?.(trip);
     if (again) {
       world.fault = { at: again[0], when: again[1] };
@@ -1310,6 +1312,7 @@ test('another try moves only what Cairn sent', async (t) => {
     }
     const { already, kept: more } = await select(101, 103);
     assert.deepEqual([already, more], [false, kept], step);
+    if (!kept) assert.ok([...trip.accommodations, ...trip.reservations].every(({ notes }) => notes !== before), step);
     const visits = trip.days.flatMap((day) => day.assignments.map(() => day.id));
     assert.deepEqual(type === 'hotel' ? trip.accommodations.map((stay) => `${stay.start_day_id}-${stay.end_day_id}`) : visits, days, step);
     assert.deepEqual(trip.reservations.map((booking) => booking.day_id), booked, step);

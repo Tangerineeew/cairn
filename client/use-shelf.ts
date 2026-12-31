@@ -3,7 +3,7 @@ import { notify } from './ui';
 import { HALVES, halfOf, isOn, NO_FILTER, passes, type Filter, type Half } from './comparisons';
 import { memberName } from './derive';
 import { post, Refusal, type Filed, type Listing, type TripState } from './api';
-import { t } from './i18n';
+import { sentences, stopped, t } from './i18n';
 
 // What TREK keeps for as long as somebody stays signed in, for each of them and for each trip.
 const recall = (key: string) => window.trek.session?.get(key, { scope: 'trip' }).catch(() => null) ?? null;
@@ -65,8 +65,12 @@ export function useShelf({
   // The server answers for one that is hidden as for one that is gone, so it may be either.
   const lostSight = (title: string) =>
     members.length > 1
-      ? t(`“${title}”已被删除，或者你已不在它的出行人里。`, `“${title}” was deleted, or you are no longer one of its travelers.`)
-      : t(`“${title}”已被删除。`, `“${title}” was deleted.`);
+      ? t(
+        '“{title}”已被删除，或者你已不在它的出行人里。',
+        '“{title}” was deleted, or you are no longer one of its travelers.',
+        { title },
+      )
+      : t('“{title}”已被删除。', '“{title}” was deleted.', { title });
 
   function put(next: Filter) {
     setFilter(next);
@@ -113,7 +117,7 @@ export function useShelf({
     look(halfOf(one));
     if (passes(latest.current.filter, one)) return;
     put(NO_FILTER);
-    notify('success', t(`已取消筛选，以便显示“${one.title}”`, `The filter was cleared to show “${one.title}”`));
+    notify('success', t('已取消筛选，以便显示“{title}”', 'The filter was cleared to show “{title}”', { title: one.title }));
   }
   // From one that is gone to the one beside it.
   async function leave(id: string) {
@@ -140,7 +144,7 @@ export function useShelf({
   // `again` takes back a restoring.
   // `shown` is over once a chosen candidate has been shown, which comes before the next comparison.
   async function archive(id: string, added?: Added, again = false, shown?: Promise<void>): Promise<boolean> {
-    const title = find(id)?.title;
+    const title = find(id)?.title ?? '';
     const said = added?.text ?? '';
     let by: number | null;
     try {
@@ -154,12 +158,16 @@ export function useShelf({
       if (added && title && failure instanceof Refusal && failure.code === 'gone') {
         if (seen.current.all.some((one) => one.id === id)) dropped.current.add(id);
         await load();
-        notify('success', [said + t('。', '.'), lostSight(title)].join(t('', ' ')));
+        notify('success', sentences([stopped(said), lostSight(title)]));
         return false;
       }
-      const unfiled = t(`${said}，但对比“${title}”没有归档：${why}`, `${said}, but the comparison “${title}” was not archived: ${why}`);
+      const unfiled = t(
+        '{added}，但对比“{title}”没有归档：{why}',
+        '{added}, but the comparison “{title}” was not archived: {why}',
+        { added: said, title, why },
+      );
       notify('error', added ? unfiled : why, {
-        label: t('再试归档', 'Try archiving again'),
+        label: t('再试归档', 'Retry archiving'),
         run: () => void latest.current.archive(id, added, again),
       });
       await load();
@@ -174,7 +182,9 @@ export function useShelf({
     const who = memberName(members, by);
     notify(
       'success',
-      mine ? t(`已归档“${title}”`, `Archived “${title}”`) : t(`${who}已先归档“${title}”`, `${who} had already archived “${title}”`),
+      mine
+        ? t('已归档“{title}”', 'Archived “{title}”', { title })
+        : t('{who}已先归档“{title}”', '{who} had already archived “{title}”', { who, title }),
       { label: mine ? t('撤销', 'Undo') : t('恢复', 'Restore'), run: own.undo },
     );
     return true;
@@ -199,12 +209,12 @@ export function useShelf({
       await go(id);
     } else await load();
     const also = [
-      undoing?.added && t(`“${undoing.added.name}”仍在行程里。`, `“${undoing.added.name}” is still in the trip.`),
+      undoing?.added && t('“{name}”仍在行程里。', '“{name}” is still in the trip.', { name: undoing.added.name }),
       hidden && t('筛选已取消。', 'The filter was cleared.'),
-    ].filter(Boolean);
+    ];
     notify(
       'success',
-      [t(`已恢复对比“${one?.title}”。`, `The comparison “${one?.title}” was restored.`), ...also].join(t('', ' ')),
+      sentences([t('已恢复对比“{title}”。', 'The comparison “{title}” was restored.', { title: one?.title ?? '' }), ...also]),
       undoing ? undefined : { label: t('撤销', 'Undo'), run: own.undo },
     );
     return true;
@@ -229,7 +239,7 @@ export function useShelf({
     const who = memberName(members, one.filed_by);
     notify(
       'success',
-      t(`${who}已归档“${one.title}”`, `${who} archived “${one.title}”`),
+      t('{who}已归档“{title}”', '{who} archived “{title}”', { who, title: one.title }),
       state!.can_edit ? { label: t('恢复', 'Restore'), run: () => void latest.current.restore(one.id) } : undefined,
     );
   });

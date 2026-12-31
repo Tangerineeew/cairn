@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { build } = require('esbuild');
 const { JSDOM } = require('jsdom');
+const { createElement } = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { setup, network, withCandidate, manifest, OWNER, FRIEND, TRIP, STAY, PRICE, THIRD, GUEST } = require('./host.cjs');
+const { messages: said, pseudo } = require('./messages.cjs');
 const { toAmap } = require('../shared/gcj.cjs');
 const { BOOKING_TYPES } = require('../shared/booking-types.cjs');
 const { PLATFORMS } = require('../shared/platforms.cjs');
@@ -30,7 +32,7 @@ before(async () => {
   const lib = {
     contents: [
       ...['derive', 'maps', 'bookmark', 'i18n', 'booking-type', 'engine', 'values', 'marks', 'lines', 'platforms', 'regions'],
-      ...['shared-place', 'hours', 'comparisons', 'travelers', 'zoom', 'sort', 'chosen'],
+      ...['criteria-field', 'shared-place', 'hours', 'comparisons', 'travelers', 'zoom', 'sort', 'chosen', 'notes'],
     ]
       .map((name) => `export * from './${name}';`)
       .concat("export { matching } from './ui';")
@@ -61,6 +63,7 @@ async function until(check, what = 'Expected state was not reached') {
 // The built client in a page of its own, talking to the real server code as `userId`.
 async function open(t, world, userId, look = {}) {
   const { locale = 'zh', formFactor = 'desktop', platform = '', session = new Map(), sees = () => true, calm = true } = look;
+  let { messages } = look;
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -69,8 +72,9 @@ async function open(t, world, userId, look = {}) {
   t.after(() => dom.window.close());
   const { window } = dom;
   Object.defineProperty(window.navigator, 'platform', { value: platform });
-  const seen = { opened: [], asked: [], errors: [], posted: [], revealed: [] };
+  const seen = { opened: [], asked: [], errors: [], posted: [], revealed: [], scripts: [] };
   let onEvent = () => {};
+  let tell;
   window.addEventListener('error', (event) => seen.errors.push(event.message));
   // jsdom has the dialog element without its methods.
   window.HTMLDialogElement.prototype.showModal = function showModal() {
@@ -113,7 +117,8 @@ async function open(t, world, userId, look = {}) {
   };
   window.trek = {
     onContext: (callback) => {
-      callback({ tripId: String(TRIP), locale, viewport: { formFactor } });
+      tell = (language) => callback({ tripId: String(TRIP), locale: language, viewport: { formFactor } });
+      tell(locale);
       return () => {};
     },
     onEvent: (callback) => {
@@ -140,6 +145,12 @@ async function open(t, world, userId, look = {}) {
         body: body && JSON.parse(JSON.stringify(body)),
       });
     },
+  };
+  // The frame loads the words of a language as a script, which jsdom does not.
+  window.document.head.append = (script) => {
+    seen.scripts.push(script.getAttribute('src'));
+    window.cairnMessages = messages && { [path.basename(seen.scripts.at(-1), '.js')]: messages };
+    queueMicrotask(() => (messages ? script.onload() : script.onerror()));
   };
   window.eval(bundle);
   const doc = window.document;
@@ -262,6 +273,10 @@ async function open(t, world, userId, look = {}) {
   };
   return {
     ...seen,
+    speak: (language, words = messages) => {
+      messages = words;
+      tell(language);
+    },
     world,
     window,
     cards,
@@ -501,7 +516,6 @@ test('dates, times and coordinates are read as people write them', () => {
       'en',
       { 'Apr 2, 2027': near, '2 april': near, '4/2/27': near, '13/4/2027': '2027-04-13', '2027/4/2': near, 'April 2027': null },
     ],
-    [(text) => logic.readDate(text, near), 'en-GB', { '2/4/2027': near, '2/4': near }],
     [
       logic.readTime,
       'zh',
@@ -535,13 +549,60 @@ test('dates, times and coordinates are read as people write them', () => {
     ],
     [logic.asNumber, 'zh', { '1,234.5': 1234.5, '1，234': 1234, '12,34,567': 1234567, '1 234': 1234, 43.1: 43.1, '-3': -3, '.5': 0.5, '12,50': null, '36,2048': null, '1.234.5': null, '1.5,000': null, '1e3': null, '': null }],
     [logic.asNumber, 'de', { '1.234,5': 1234.5, '12,50': 12.5, '43,1': 43.1, 1.234: 1234, 43.1: null, '1,234,5': null }],
-    [(text) => logic.many(Number(text), 'day'), 'en', { 0: '0 days', 1: '1 day', 1200: '1,200 days' }],
+    [(text) => logic.t('', '{n, plural, one {# day} other {# days}}', { n: Number(text) }), 'en', {
+      0: '0 days',
+      1: '1 day',
+      1200: '1,200 days',
+    }],
     [logic.asNumber, 'fr', { '1\u202f234,5': 1234.5, '12,50': 12.5, 1.5: null }],
     // What is stored stands in the field as it would be typed there.
     [(text) => logic.asNumber(logic.typedNumber(Number(text))), 'de', { 1234.567: 1234.567, '-43.0621': -43.0621 }],
   ]) {
     logic.setLocale(locale);
     for (const [text, expected] of Object.entries(table)) assert.equal(read(text), expected, `${locale} ${text}`);
+  }
+  // What each language of TREK writes itself, it reads as well.
+  const days = Array.from({ length: 12 }, (_, month) => new Date(Date.UTC(2027, month, 28 - month * 2)).toISOString().slice(0, 10));
+  for (const locale of logic.LOCALES) {
+    logic.setLocale(locale);
+    const tag = logic.tagOf(locale);
+    const written = (options) => new Intl.DateTimeFormat(tag, { ...options, timeZone: 'UTC' });
+    for (const day of days)
+      for (const month of ['short', 'long', 'numeric']) {
+        const text = written({ year: 'numeric', month, day: 'numeric' }).format(new Date(day));
+        assert.equal(logic.readDate(text, near), day, `${locale} ${text}`);
+        const short = written({ month, day: 'numeric' }).format(new Date(day));
+        assert.equal(logic.readDate(short, day), day, `${locale} ${short}`);
+      }
+    for (const hour of [0, 3, 9, 12, 15, 21])
+      for (const hour12 of [true, false]) {
+        const text = written({ hour: 'numeric', minute: '2-digit', hour12 }).format(hour * 3_600_000);
+        assert.equal(logic.readTime(text), `${String(hour).padStart(2, '0')}:00`, `${locale} ${text}`);
+      }
+    for (const value of [0.5, -3, 43.0621, 1234.5, 1234567]) {
+      assert.equal(logic.asNumber(logic.count(value, 4)), value, `${locale} ${logic.count(value, 4)}`);
+      assert.equal(logic.asNumber(logic.typedNumber(value)), value, `${locale} ${logic.typedNumber(value)}`);
+    }
+  }
+  // Node has the words for Azerbaijani dates that Chromium lacks.
+  logic.setLocale('az');
+  const azeri = (options) => new Intl.DateTimeFormat('az', { ...options, timeZone: 'UTC' });
+  for (const day of days) {
+    const at = new Date(day);
+    assert.equal(logic.fullDate(day), azeri({ year: 'numeric', month: 'short', day: 'numeric' }).format(at));
+    assert.equal(logic.monthName(day), azeri({ year: 'numeric', month: 'long' }).format(at));
+    assert.equal(logic.dateRange(day, '2027-12-31'), azeri({ month: 'short', day: 'numeric' }).formatRange(at, new Date('2027-12-31')));
+    for (const weekday of ['short', 'long']) assert.equal(logic.dayName((at.getUTCDay() + 6) % 7, weekday), azeri({ weekday }).format(at));
+  }
+  assert.equal(logic.list(['A', 'B', 'C']), 'A, B, C');
+  for (const [locale, text, read, expected] of [
+    ['ar', '١٬٢٣٤٫٥', logic.asNumber, 1234.5],
+    ['ar', '٢٠٢٧-٠٤-٠٢', (typed) => logic.readDate(typed, near), near],
+    ['th', '๒/๔/๒๕๗๐', (typed) => logic.readDate(typed, near), near],
+    ['th', '2/4/2027', (typed) => logic.readDate(typed, near), near],
+  ]) {
+    logic.setLocale(locale);
+    assert.equal(read(text), expected, `${locale} ${text}`);
   }
   logic.setLocale('zh');
 });
@@ -556,7 +617,7 @@ test('the form reads what the bookmark copied', async (t) => {
     ['zh', false, true, `已复制，请回到 ${manifest.name} 粘贴`],
     ['zh', false, false, '复制失败，请重试'],
     ['en', true, false, `Copied. Go back to ${manifest.name} and paste`],
-    ['en', false, false, 'Could not copy. Please try again'],
+    ['en', false, false, 'Could not copy. Try again'],
   ]) {
     copied = '';
     logic.setLocale(locale);
@@ -1005,7 +1066,7 @@ test('an unreadable page leaves a usable form', async (t) => {
   bookmark.click();
   await until(() => app.doc.querySelector('dialog [role=status] .notice')?.textContent === '请把它拖到书签栏');
   // Or its code is copied, and what came of that stands beside the button.
-  for (const [works, said] of [[false, '复制失败，请再点一次'], [true, '已复制']]) {
+  for (const [works, said] of [[false, '复制失败，请再点击一次'], [true, '已复制']]) {
     let copied = '';
     app.doc.execCommand = () => {
       copied = app.doc.querySelector('.help textarea').value;
@@ -1358,6 +1419,23 @@ for (const formFactor of ['desktop', 'phone'])
     assert.deepEqual(app.errors, []);
   });
 
+// Each block of a note, and what TREK 5.0.0 and 5.3.1 make of it in the notes of a place, but for pictures and links they would not open.
+const ANCHOR = 'target="_blank" rel="noopener noreferrer nofollow"';
+const NOTED = [
+  ['**早到**可寄存，2 ** 3\n**“押金”**可退，**半边', '<p><strong>早到</strong>可寄存，2 ** 3<br>\n**“押金”**可退，**半边</p>'],
+  ['_a_ ~~b~~ `c`', '<p><em>a</em> <del>b</del> <code>c</code></p>'],
+  ['- [x] a\n  1. b', '<ul class="contains-task-list">\n<li class="task-list-item"><input disabled="" type="checkbox" checked=""> a\n<ol>\n<li>b</li>\n</ol>\n</li>\n</ul>'],
+  ['> a', '<blockquote>\n<p>a</p>\n</blockquote>'],
+  ['# a\n---', '<h1>a</h1>\n<hr>'],
+  ['```\na\n```', '<pre><code>a\n</code></pre>'],
+  ['|a|\n|-:|\n|b|', '<div class="wide"><table><thead><tr><th style="text-align: right;">a</th></tr></thead><tbody><tr><td style="text-align: right;">b</td></tr></tbody></table></div>'],
+  ['<b onclick="a()">a</b>', '<p>&lt;b onclick="a()"&gt;a&lt;/b&gt;</p>'],
+  ['[官网](https://a.example/) www.b.example', `<p><a href="https://a.example/" ${ANCHOR}>官网</a> <a href="http://www.b.example" ${ANCHOR}>www.b.example</a></p>`],
+  ['c@example.com', `<p><a data-tip="复制邮箱" href="mailto:c@example.com" ${ANCHOR}>c@example.com</a></p>`],
+  ['[a](javascript:a()) [b](/b) ![](data:image/png,a)', '<p>a b </p>'],
+  ['![a](https://a.example/a.png)', `<p><a href="https://a.example/a.png" ${ANCHOR}>a</a></p>`],
+  ['[![a](https://a.example/a.png)](https://b.example/)', `<p><a href="https://b.example/" ${ANCHOR}>a</a></p>`],
+];
 for (const formFactor of ['desktop', 'phone'])
   test(`whatever is shown is edited from where it is shown on a ${formFactor}`, async (t) => {
     const { world, ids } = await scored(t, { 甲: 8, 乙: 6 }, null);
@@ -1367,7 +1445,7 @@ for (const formFactor of ['desktop', 'phone'])
     const values = { [criteria[0].id]: { ...PRICE, amount: 54400 } };
     const link = 'https://www.jalan.net/yad000000/';
     const contact = { website: link, phone: '011-000-0000', email: 'a@example.com' };
-    await world.post(OWNER, 'save-candidate', { comparison_id: id, id: ids.甲, values, notes: '早到可寄存', ...contact });
+    await world.post(OWNER, 'save-candidate', { comparison_id: id, id: ids.甲, values, notes: NOTED.map(([text]) => text).join('\n\n'), ...contact });
     await world.picture(OWNER, ids.甲, { label: '大厅' });
     const app = await open(t, world, OWNER, { formFactor });
     const form = () => app.doc.querySelector('dialog');
@@ -1380,6 +1458,9 @@ for (const formFactor of ['desktop', 'phone'])
     const row = (text) => [...app.doc.querySelectorAll('.card[data-shape=open] .mends')].find((one) => one.textContent.includes(text));
     await app.click('查看 甲 的详情');
     await until(() => row('早到可寄存'));
+    const noted = (root) => root.querySelector('.md').innerHTML.replace(/<svg.*?<\/svg>/g, '');
+    const html = NOTED.map(([, html]) => html).join('\n');
+    assert.equal(noted(row('早到可寄存')), html);
     row('早到可寄存').click();
     await at('notes');
     for (const [name, part] of [
@@ -1397,16 +1478,19 @@ for (const formFactor of ['desktop', 'phone'])
     }
     // What is in it to press does its own thing, and selected words are for copying.
     await app.click('Jalan');
-    assert.deepEqual([app.opened, form()], [[link], null]);
+    const linked = (text) => [...app.doc.querySelectorAll('.card[data-shape=open] .md a')].find((one) => one.textContent === text);
+    linked('官网').click();
+    assert.deepEqual([app.opened, form()], [[link, 'https://a.example/'], null]);
     let copied;
-    for (const [works, label, text, said] of [[true, '电话', '011-000-0000', '已复制电话'], [false, '邮箱', 'a@example.com', '复制失败，请再点一次']]) {
+    for (const [works, label, text, said] of [[true, '电话', '011-000-0000', '已复制电话'], [true, '邮箱', 'c@example.com', '已复制邮箱'], [false, '邮箱', 'a@example.com', '复制失败，请再点击一次']]) {
       app.doc.execCommand = () => {
         copied = app.doc.querySelector('.rows textarea').value;
         return works;
       };
-      await app.click(`复制${label} ${text}`);
+      if (linked(text)) linked(text).click();
+      else await app.click(`复制${label} ${text}`);
       await until(() => app.notices().includes(said));
-      const left = app.doc.querySelectorAll('.rows textarea, a[href^="tel:"], a[href^="mailto:"]').length;
+      const left = app.doc.querySelectorAll('.rows textarea, a[href^="tel:"], :not(p) > a[href^="mailto:"]').length;
       assert.deepEqual([copied, left, form()], [text, 0, null]);
     }
     app.window.getSelection().selectAllChildren(row('早到可寄存').querySelector('dd'));
@@ -1440,6 +1524,8 @@ for (const formFactor of ['desktop', 'phone'])
 
     await app.click('返回总览');
     await app.compare('甲甲', '乙');
+    const cell = [...app.doc.querySelectorAll('.table .mends, .groups .value')].find(({ textContent }) => textContent.includes('早到'));
+    assert.equal(noted(cell), html);
     await app.click('编辑甲甲：备注');
     await at('notes');
     await app.click('编辑甲甲：电话');
@@ -1911,7 +1997,7 @@ test('a price that does not compete says why beside it', async (t) => {
   await world.post(OWNER, 'archive', { ids: [ids.丙] });
   for (const [locale, notes, full] of [
     ['zh', ['最低价', '不参与最低价：1 人', '不参与最低价：日期不同', '不参与最低价：未注明税费', ''], '不参与最低价：1 人、未注明税费'],
-    ['en', ['lowest', 'Not ranked: 1 guest', 'Not ranked: other dates', 'Not ranked: tax not stated', ''], 'Not ranked: 1 guest, tax not stated'],
+    ['en', ['lowest', 'Not ranked: 1 guest', 'Not ranked: different dates', 'Not ranked: taxes not stated', ''], 'Not ranked: 1 guest, taxes not stated'],
   ]) {
     const app = await open(t, world, OWNER, { locale });
     const card = (name) =>
@@ -1997,6 +2083,11 @@ for (const formFactor of ['desktop', 'phone'])
     } else await app.click('将 丁 移出对比');
     await until(() => app.view() === 'overview');
     assert.match(app.notices()[0], /至少需要两个候选/);
+    await app.click('选择 丁');
+    await app.click('对比 2 个候选');
+    await until(() => app.view() === 'compare');
+    await app.click('取消选择');
+    await until(() => app.view() === 'overview' && !app.button('取消选择'));
     assert.deepEqual(app.errors, []);
   });
 
@@ -2056,6 +2147,16 @@ test('a card that has arrived stands on whole pixels', (t) => {
         assert.doesNotMatch(css(id), /\.(?!00)\d\dpx/, `${what}: ${id} on whole pixels`);
     }
   }
+  // What is written on the compared cards is as large as it was laid out, in a window of any width.
+  for (let w = 1000; w <= 1440; w += 1)
+    for (const compared of [['a', 'b'], row]) {
+      engine.layout = { ...engine.layout, w, view: 'compare', compared, wide: Math.max(0, (w - 1280) / 1280) };
+      const { left, each, gap, w: width } = engine.columns;
+      for (const [index, id] of compared.entries()) {
+        const { x, w: size } = engine.boxes().get(id);
+        assert.deepEqual([x, size], [left + index * each + gap / 2, width], `${compared.length} at ${w}: ${id}`);
+      }
+    }
 });
 
 // What a comparison has to keep to on every frame, however it is reached.
@@ -2758,16 +2859,19 @@ test('whoever is taken out meanwhile is told', async (t) => {
 
 test('the travelers are named in the notes of a booking and nowhere else', async (t) => {
   for (const locale of ['zh', 'en'])
-    for (const [travelers, answer, filed] of [
+    for (const [travelers, answer, filed, notes = '靠窗'] of [
       [[OWNER, FRIEND], ['加入并创建预订', 'Add with booking']],
       [[OWNER, FRIEND], ['只加地点', 'Place only']],
       [[OWNER, FRIEND], ['添加地点', 'Add place'], true],
       [null, ['加入并创建预订', 'Add with booking']],
+      // Right below a line of text, these would make a heading of it or lose what they are.
+      ...['---\n靠窗', '===\n靠窗', '靠窗\n---', '2. 靠窗\n3. 安静', '```\n    靠窗\n```', '- 靠窗'].map((notes) =>
+        [[OWNER, FRIEND], ['加入并创建预订', 'Add with booking'], false, notes]),
     ]) {
       const { world, app, put, refresh } = await together(t, null, { locale });
       const say = (zh, en) => (locale === 'zh' ? zh : en);
       const dinner = { ...STAY, type: 'restaurant', title: '晚餐', criteria: [] };
-      const { id } = await withCandidate(world, dinner, { name: '小食堂', notes: '靠窗', lat: 43.06, lng: 141.35 });
+      const { id } = await withCandidate(world, dinner, { name: '小食堂', notes, lat: 43.06, lng: 141.35 });
       world.db.prepare('UPDATE comparisons SET travelers = ? WHERE id = ?').run(travelers && JSON.stringify(travelers), id);
       put([OWNER]);
       refresh();
@@ -2780,16 +2884,18 @@ test('the travelers are named in the notes of a booking and nowhere else', async
       await app.click(say('查看 小食堂 的详情', 'View details of 小食堂'));
       await app.click(filed ? say(...answer) : say('选定', 'Choose'));
       const { textContent } = await app.ask();
-      const step = `${locale} ${answer[1]} ${travelers}`;
-      assert.equal(/旅行的所有成员都看得到|everyone in the trip can see it/.test(textContent), !!travelers, step);
-      assert.equal(/出行人的名字写进备注|named in its notes/.test(textContent), !!travelers && !filed, step);
-      if (!filed) await app.files(false, say('加入行程后，把这个对比归档', 'Then archive this comparison'));
+      const step = `${locale} ${answer[1]} ${travelers} ${notes}`;
+      assert.equal(/旅行的所有成员都看得到|everyone on the trip can see it/.test(textContent), !!travelers, step);
+      assert.equal(/出行人的名字写进备注|added to its notes/.test(textContent), !!travelers && !filed, step);
+      if (!filed) await app.files(false, say('加入行程后，把这个对比归档', 'Archive this comparison afterwards'));
       await app.click(say(...answer), app.asks());
       const { places, reservations } = await until(() => app.notices()[0]?.includes('小食堂') && world.trips[TRIP]);
       const books = answer[1] === 'Add with booking';
-      assert.equal(places[0].notes, '靠窗', step);
-      const who = travelers ? say('出行人：安、宁\n', 'Travelers: 安, 宁\n') : '';
-      assert.deepEqual(reservations.map(({ notes }) => notes), books ? [`${who}靠窗`] : [], step);
+      assert.equal(places[0].notes, notes, step);
+      const who = travelers ? say('出行人：安、宁', 'Travelers: 安, 宁') : '';
+      assert.deepEqual(reservations.map(({ notes }) => notes), books ? [who ? `${who}\n\n${notes}` : notes] : [], step);
+      const read = (text) => renderToStaticMarkup(createElement(logic.Notes, { text })).replace(/^<div class="md">|<\/div>$/g, '');
+      if (books && who) assert.equal(read(reservations[0].notes), `${read(who)}\n${read(notes)}`, step);
       assert.deepEqual(app.errors, []);
     }
 });
@@ -3053,6 +3159,31 @@ for (const formFactor of ['desktop', 'phone'])
       assert.equal(source.value, 'Booking.com');
     }
 
+    // The bar at the notes writes Markdown, as the one of TREK does; a phone has none there, and neither does Cairn.
+    assert.equal(!!app.doc.querySelector('[role=toolbar]'), !phone);
+    for (const [tool, before, after] of phone ? [] : [
+      ['加粗', 'a[b]c', 'a**[b]**c'],
+      ['斜体', 'a[]', 'a_[]_'],
+      ['删除线', '[a]', '~~[a]~~'],
+      ['代码', '[a]', '`[a]`'],
+      ['链接', '[a]', '[[a]](https://)'],
+      ['项目符号列表', 'a\nb[]', 'a\n- b[]'],
+      ['项目符号列表', '[- a\n\nb\n]c', '[- a\n\n- b]\nc'],
+      ['项目符号列表', '[- a\n- b]', '[a\nb]'],
+      ['编号列表', '9. a\n[b\nc]', '9. a\n[10. b\n11. c]'],
+      ['引用', '> [a]', '[a]'],
+      ['加粗', '[' + 'a'.repeat(998) + ']', '[' + 'a'.repeat(998) + ']'],
+    ]) {
+      const notes = app.field('备注');
+      await app.type('备注', before.replace(/[[\]](?!\()/g, ''));
+      notes.setSelectionRange(before.indexOf('['), before.lastIndexOf(']') - 1);
+      await app.click(tool);
+      const { selectionStart: start, selectionEnd: end, value } = notes;
+      assert.equal(`${value.slice(0, start)}[${value.slice(start, end)}]${value.slice(end)}`, after, `${tool} ${before}`);
+      assert.equal(app.doc.activeElement, notes);
+    }
+    await app.type('备注', '');
+
     await app.click('价格条件' + app.doc.querySelector('.fold .sub').textContent);
     await app.click('增加人数');
     assert.equal(app.button('减少房间数').disabled, true);
@@ -3245,7 +3376,7 @@ test('a comparison is changed in one window', async (t) => {
   const now = await read();
   assert.deepEqual(
     [now.type, now.rooms, now.criteria.map(({ label, options }) => [label, ...options].join())],
-    ['restaurant', null, ['Rating', 'Meals,自理,Breakfast', '分类', '座位,窗边,包间,板前,榻榻米']],
+    ['restaurant', null, ['Rating', 'Meals,自理,Breakfast', 'Category', '座位,窗边,包间,板前,榻榻米']],
   );
   assert.equal(now.candidates.find(({ id }) => id === ids.甲).values[criteria[1].id], '自理', 'the candidate follows the new name');
 
@@ -3529,7 +3660,8 @@ for (const { id: type, name, stay, asks, criteria, top, hours } of BOOKING_TYPES
     const { comparison } = await world.get(OWNER, 'state');
     assert.deepEqual(
       [comparison.type, ...comparison.criteria.map(({ label }) => label)],
-      [type, ...criteria.map(({ label }) => label[0])],
+      [type, ...criteria.map(({ label }) => label[1])],
+      'stored in English, whoever adds them',
     );
 
     await app.click('选定');
@@ -3577,9 +3709,12 @@ for (const formFactor of ['desktop', 'phone'])
       { label: 'More', type: 'text' },
     ];
     const long = 'x'.repeat(980);
+    const hours = '营业时间：周一至周六 午餐 11:00 – 14:00，晚餐 17:00 – 22:00；周日休息';
+    // With the blank line above the notes, one character more than there is room for.
+    const dish = 'x'.repeat(2001 - [hours, 'Dishes：', `Mine ${long}`].join('\n').length - 1);
     const { candidateId, read } = await withCandidate(world, { title: 'A', type: 'restaurant', criteria }, { notes: `Mine ${long}` });
     const [, dishes, more] = (await read()).criteria;
-    await world.post(OWNER, 'save-candidate', { id: candidateId, values: { [dishes.id]: long, [more.id]: 'Tea' } });
+    await world.post(OWNER, 'save-candidate', { id: candidateId, values: { [dishes.id]: dish, [more.id]: 'Tea' } });
     const app = await open(t, world, OWNER, { formFactor });
     const edit = async () => {
       if (!app.button('编辑 山见旅馆')) await app.click('查看 山见旅馆 的详情');
@@ -3641,7 +3776,7 @@ for (const formFactor of ['desktop', 'phone'])
     await app.click('选定');
     await app.add('只加地点', false);
     const { notes } = await until(() => world.trips[TRIP].places[0]);
-    assert.deepEqual(notes.split('\n'), ['营业时间：周一至周六 午餐 11:00 – 14:00，晚餐 17:00 – 22:00；周日休息', 'More：Tea', `Mine ${long}`]);
+    assert.deepEqual(notes.split('\n'), [hours, 'More：Tea', '', `Mine ${long}`]);
     await until(() => !app.doc.querySelector('dialog'));
 
     await edit();
@@ -3668,6 +3803,11 @@ test('hours read as people say them', () => {
       logic.setLocale(locale);
       assert.equal(logic.hoursText(days), text);
     }
+  // Digits alone would run against the words of the other days.
+  for (const locale of ['ar', 'he']) {
+    logic.setLocale(locale);
+    assert.ok(logic.hoursText(week(day)).includes('\u200f09:00 – 17:00'), locale);
+  }
   logic.setLocale('zh');
 });
 
@@ -3709,6 +3849,93 @@ test('every type starts from criteria the server takes, which read in either lan
     [choice('Stairs', 'None', 'Many'), 'Stairs,None,Many'],
   ])
     assert.equal([logic.criterionName(one), ...one.options.map((option) => logic.optionName(one, option))].join(), expected);
+
+  // An option goes by its new name also where it is stored under an earlier one or in Chinese, and saving leaves it as it is.
+  const earlier = { id: 1, label: 'Services and facilities', type: 'tags', options: ['Lift', '电梯', 'Elevator'], colors: [0, 1, 2], better: null, basis: null, unit: null, line: 0 };
+  for (const [locale, name] of [['en', 'Elevator'], ['zh', '电梯']]) {
+    logic.setLocale(locale);
+    assert.deepEqual(earlier.options.map((option) => logic.optionName(earlier, option)), [name, name, name]);
+    assert.deepEqual(logic.changesOf(logic.rowsOf([earlier]), [earlier], []).criteria, [{ id: 1 }]);
+    assert.equal(logic.keptOption(earlier, name), 'Elevator');
+  }
+});
+
+test('TREK in another language has all words from its file', async (t) => {
+  t.after(() => logic.setLocale('zh'));
+  const words = pseudo('de');
+  const english = new Set(said().all.map(({ en }) => en).filter((en) => /[a-z]{2}/i.test(en)));
+  const world = await setup(t);
+  const { read, candidateId } = await withCandidate(world, { ...STAY, criteria: logic.startingCriteria(BOOKING_TYPES[0]) });
+  const before = (await read()).criteria;
+  const [price, rated] = ['money', 'rating'].map((wanted) => before.find(({ type }) => type === wanted));
+  const paid = { ...PRICE, source: 'Google 地图' };
+  const values = { [price.id]: paid, [rated.id]: { score: 4.5, max: 5, count: null, source: 'じゃらん' } };
+  await world.post(OWNER, 'save-candidate', { id: candidateId, values });
+  const shown = ({ doc }) => {
+    // The names of platforms are the same in many languages.
+    const nodes = [...doc.querySelectorAll('body *:not(script, .site *)')];
+    const texts = nodes.flatMap((node) => [
+      ...[...node.childNodes].filter(({ nodeType }) => nodeType === 3).map(({ data }) => data),
+      ...['aria-label', 'aria-valuetext', 'title', 'placeholder', 'alt'].map((name) => node.getAttribute(name)),
+    ]);
+    return texts.filter((text) => english.has(text?.trim()));
+  };
+  const app = await open(t, world, OWNER, { locale: 'de', messages: words });
+  const sees = async (what, key, vars = {}) => {
+    const text = Object.entries(vars).reduce((all, [name, value]) => all.replace(`{${name}}`, value), words[key]);
+    await until(() => app.button(text), `${what}: ${text}`);
+    assert.deepEqual(shown(app), [], what);
+    return text;
+  };
+  await app.click(await sees('overview', 'View details of {name}', { name: '山见旅馆' }));
+  assert.deepEqual([app.scripts, app.doc.documentElement.lang], [['locales/de.js'], 'de']);
+  await app.click(await sees('details', 'Edit {name}', { name: '山见旅馆' }));
+  // A platform goes by the name it has for the reader, and what somebody wrote stays. Saving changes neither where it is stored.
+  const sources = [...app.doc.querySelectorAll('.source-field input')].map(({ value }) => value);
+  assert.deepEqual(sources, ['Google Maps', 'じゃらん']);
+  await app.click(await sees('form', 'Save'));
+  await until(() => !app.doc.querySelector('dialog'));
+  const sites = [...app.doc.querySelectorAll('.card[data-shape=open] .site')].map(({ textContent }) => textContent);
+  assert.deepEqual(sites.sort(), ['Google Maps', 'Jalan', 'じゃらん']);
+  const { values: kept } = (await read()).candidates[0];
+  assert.deepEqual([price, rated].map(({ id }) => kept[id].source), ['Google 地图', 'じゃらん']);
+  await app.click(await sees('details again', 'Edit comparison'));
+  await sees('comparison', 'Save');
+
+  // What comes with Cairn is stored in English also when it is typed in another language, and reads in that of everybody.
+  logic.setLocale('de', words);
+  const { criteria, candidates } = await read();
+  assert.deepEqual(logic.changesOf(logic.rowsOf(criteria), criteria, candidates).criteria, criteria.map(({ id }) => ({ id })));
+  const rows = logic.withTyped([], words['Meals [criterion]'], BOOKING_TYPES[0]);
+  assert.equal(rows[0].label, words['Meals [criterion]']);
+  const [stored] = logic.changesOf(rows, [], []).criteria;
+  assert.deepEqual([stored.label, stored.options[0]], ['Meals', 'None']);
+  assert.equal(logic.keptPicture(words['Exterior [picture]']), 'Exterior');
+
+  for (const [locale, ...names] of [['zh', 'Google 地图', '携程旅行', '一休.com'], ...['en', 'ja', 'ar'].map((one) => [one, 'Google Maps', 'Ctrip', 'Ikyu'])]) {
+    logic.setLocale(locale);
+    for (const stored of [['Google 地图', '携程旅行', '一休.com'], ['Google Maps', 'Ctrip', 'Ikyu']])
+      assert.deepEqual(stored.map(logic.sourceName), names, locale);
+    for (const own of ['携程', '谷歌地图', 'booking.com', '朋友推荐']) assert.equal(logic.sourceName(own), own, locale);
+    // As it is written to the trip.
+    for (const [criterion, value] of [[price, paid], [rated, { score: 4, max: 5, source: 'Google 地图' }]])
+      assert.ok(logic.plainValue(criterion, value).includes(names[0]), `${locale}: ${criterion.type}`);
+  }
+
+  // Without its file a language reads in English, and Traditional Chinese in the Simplified one.
+  for (const [locale, name] of [['ko', 'View details of 山见旅馆'], ['zh-TW', '查看 山见旅馆 的详情']]) {
+    const other = await open(t, world, OWNER, { locale });
+    await until(() => other.button(name), locale);
+    assert.equal(other.doc.documentElement.lang, locale);
+    // One that could not be loaded is asked for again, and the language wanted last is shown whichever arrives last.
+    other.speak(locale, words);
+    await until(() => other.button(words['View details of {name}'].replace('{name}', '山见旅馆')), locale);
+    other.speak('fr');
+    other.speak('en');
+    await until(() => other.button('View details of 山见旅馆'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual([other.doc.documentElement.lang, other.scripts.length], ['en', 3]);
+  }
 });
 
 for (const formFactor of ['desktop', 'phone'])
@@ -3720,7 +3947,7 @@ for (const formFactor of ['desktop', 'phone'])
     const app = await open(t, world, OWNER, { formFactor });
     const value = async (label) => {
       const { criteria, candidates } = await read();
-      return candidates[0].values[criteria.find((one) => one.label === label).id];
+      return candidates[0].values[criteria.find((one) => logic.criterionName(one) === label).id];
     };
     const row = (label) =>
       [...app.doc.querySelectorAll('.card[data-shape=open] .rows > div')].find((one) => one.querySelector('dt').textContent === label)?.querySelector('dd');
@@ -3766,7 +3993,7 @@ for (const formFactor of ['desktop', 'phone'])
     assert.deepEqual([row('餐食').textContent, row('面积').textContent.trim()], ['早晚餐', '16 m²']);
     assert.ok(row('有窗').querySelector('[aria-label=已勾选]'));
     assert.ok(row('星级').querySelector('[role=img][aria-label="2 星，共 5 星"]'));
-    assert.deepEqual([await value('附近'), await value('有窗'), await value('禁烟')], [['便利店', '河边'], true, undefined]);
+    assert.deepEqual([await value('附近'), await value('有窗'), await value('禁烟')], [['Convenience store', '河边'], true, undefined]);
     assert.deepEqual(app.errors, []);
   });
 
@@ -3891,7 +4118,7 @@ test('a place the trip already has can be linked', async (t) => {
   await app.click('查看 山见旅馆 的详情');
   await choose();
   assert.deepEqual(offers(), ['山见旅馆位置相同已关联', '山见旅馆（本店）X · 位置相同关联']);
-  assert.match(await told(), /已关联“山见旅馆”，将更新信息至该地点。只补上空着的内容，已有的不会改动。.*只更新地点加入并创建预订/);
+  assert.match(await told(), /已关联“山见旅馆”，会更新这个地点的信息。只补上空着的内容，已有的不会改动。.*只更新地点加入并创建预订/);
   // Taken off, then another one: never two at once.
   await link(0, '关联');
   await until(() => !dialog().querySelector('.linkable [aria-pressed=true]'));
@@ -5101,7 +5328,7 @@ test('a member who may not book is only asked about the place', async (t) => {
   const { textContent } = await until(app.asks);
   assert.equal(app.doc.querySelectorAll('dialog').length, 1);
   assert.doesNotMatch(textContent, /booking/);
-  await app.files(false, 'Then archive this comparison');
+  await app.files(false, 'Archive this comparison afterwards');
   await app.click('Add place', app.asks());
   await until(() => app.notices()[0] === '备选甲 was added to the trip');
   assert.deepEqual([world.trips[TRIP].places.length, app.errors], [1, []]);

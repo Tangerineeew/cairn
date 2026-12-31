@@ -7,15 +7,16 @@ import { bookingType } from '../shared/booking-types.cjs';
 import { criterionName, TypeIcon } from './booking-type';
 import { hoursLabel, hoursText } from './hours';
 import { chosenOf, undecided } from './derive';
-import { date, daysSince, many, t } from './i18n';
+import { bare, date, daysSince, labelled, list, sentences, stopped, t, tFor } from './i18n';
 import { usePicture } from './pictures';
 import { plainValue } from './values';
 import { addingFor, scorers } from './travelers';
 
 const dayName = (day: Day) =>
-  [day.date ? date(day.date) : t(`第 ${day.number} 天`, `Day ${day.number}`), day.title].filter(Boolean).join(' · ');
+  [day.date ? date(day.date) : t('第 {n} 天', 'Day {n}', { n: day.number }), day.title].filter(Boolean).join(' · ');
 
 // What goes into the notes in the trip, `line` first. Those of the candidate always stay whole; of the rest, whatever fits goes above them.
+// The blank line keeps Markdown from reading the two as one paragraph.
 function notesFor({ criteria, type }: Comparison, { values, notes, opening_hours }: Candidate, line?: string) {
   const week = bookingType(type).hours && opening_hours;
   const about = [
@@ -24,9 +25,11 @@ function notesFor({ criteria, type }: Comparison, { values, notes, opening_hours
     // Not checked may also mean that nobody has looked.
     ...criteria.filter(({ id }) => (values[id] ?? false) !== false).map((one) => [criterionName(one), plainValue(one, values[one.id])]),
   ];
-  let room = LENGTHS.tripNotes - (notes?.length ?? 0);
-  const fits = about.map((words) => words.join(t('：', ': '))).filter((line) => line.length < room && (room -= line.length + 1));
-  return [...fits, ...(notes ? [notes] : [])].join('\n');
+  let room = LENGTHS.tripNotes - (notes ? notes.length + 1 : 0);
+  const fits = about
+    .map(([label, text]) => (text === undefined ? label : labelled(label, text)))
+    .filter((line) => line.length < room && (room -= line.length + 1));
+  return [fits.map(bare).join('\n'), notes].filter(Boolean).join('\n\n');
 }
 
 // What to know before it is added, `mapped` being whether the place will be on the map. Once the comparison is archived there is nothing
@@ -36,8 +39,16 @@ function warningsFor(comparison: Comparison, candidate: Candidate, members: Memb
   if (filed)
     return [
       chosenOf(candidates).length
-        ? t(`“${title}”已经选定，但是您仍然可以把它添加为旅行地点。`, `“${title}” has already been decided, but you can still add this as a place in the trip.`)
-        : t(`“${title}”已经归档，但是您仍然可以把它添加为旅行地点。`, `“${title}” is archived, but you can still add this as a place in the trip.`),
+        ? t(
+          '“{title}”已经选定，但是您仍然可以把它添加为旅行地点。',
+          '“{title}” has already been decided, but you can still add this as a place in the trip.',
+          { title },
+        )
+        : t(
+          '“{title}”已经归档，但是您仍然可以把它添加为旅行地点。',
+          '“{title}” is archived, but you can still add this as a place in the trip.',
+          { title },
+        ),
     ];
   const prices = criteria
     .filter(({ type, id }) => type === 'money' && id in candidate.values)
@@ -48,23 +59,24 @@ function warningsFor(comparison: Comparison, candidate: Candidate, members: Memb
     .filter(({ id }) => candidate.opinions.some((opinion) => opinion.user_id === id && opinion.score === 0))
     .map(({ name }) => name);
   const others = othersIn(candidates, candidate).map(({ name }) => name);
-  const and = t('、', ', ');
   return [
     prices.length > 0 &&
       (oldest
         ? t(
-            `价格记录于 ${oldest} 天前，请先到原网页核对。`,
-            `The price was recorded ${many(oldest, 'day')} ago. Check it on the site first.`,
-          )
-        : t('价格和空房可能变化，预订前请到原网页核对。', 'Prices and vacancies change. Check them on the site before booking.')),
+          '价格记录于 {n} 天前，请先到原网页核对。',
+          'The price was recorded {n, plural, one {# day} other {# days}} ago. Check it on the site first.',
+          { n: oldest },
+        )
+        : t('价格和空房可能变化，预订前请到原网页核对。', 'Prices and availability can change. Check them on the site before booking.')),
     !mapped &&
       t('缺少坐标：可以加入行程，但不会显示在地图上。', 'No coordinates: it can be added, but it will not show on the map.'),
-    against.length > 0 && t(`${against.join(and)} 打了 0 分，表示不接受。`, `${against.join(and)} gave it a 0 (no).`),
-    waiting.length > 0 && t(`${waiting.join(and)} 尚未打分。`, `Not scored yet by ${waiting.join(and)}.`),
+    against.length > 0 && t('{names} 打了 0 分，表示不接受。', '{names} gave it a 0 (no).', { names: list(against) }),
+    waiting.length > 0 && t('{names} 尚未打分。', 'Not scored yet by {names}.', { names: list(waiting) }),
     others.length > 0 &&
       t(
-        `${others.join(and)} 已在行程中，不会自动移除。`,
-        `${others.join(and)} ${others.length > 1 ? 'are already in the trip and stay' : 'is already in the trip and stays'} there.`,
+        '{names} 已在行程中，不会自动移除。',
+        '{n, plural, one {{names} is already in the trip and stays there.} other {{names} are already in the trip and stay there.}}',
+        { names: list(others), n: others.length },
       ),
   ].filter(Boolean) as string[];
 }
@@ -74,13 +86,13 @@ const othersIn = (candidates: Candidate[], { id: own }: Candidate) =>
 // The places of the trip that may be this one. At most one is linked; without any, a new place is added.
 function PlaceChoice({ places, value, onChange }: { places: Offered[]; value: number | null; onChange: (value: number | null) => void }) {
   const away = ({ distance }: Offered) =>
-    distance !== null && (distance < 10 ? t('位置相同', 'same spot') : t(`相距约 ${distance} 米`, `about ${distance} m away`));
+    distance !== null && (distance < 10 ? t('位置相同', 'same spot') : t('相距约 {n} 米', 'about {n} m away', { n: String(distance) }));
   return (
     <Section icon="map" title={t('你的旅行里可能已经添加了这个地点…', 'This place may already be in your trip…')}>
       <ul className="linkable">
         {places.map((place) => {
           const linked = place.id === value;
-          const does = linked ? t('已关联', 'Linked') : t('关联', 'Link');
+          const does = linked ? t('已关联', 'Linked') : tFor('button', '关联', 'Link');
           return (
             <li key={place.id} data-linked={linked || undefined}>
               <span>
@@ -91,7 +103,11 @@ function PlaceChoice({ places, value, onChange }: { places: Offered[]; value: nu
                 type="button"
                 className={`tool ${linked ? 'good' : 'quiet'}`}
                 aria-pressed={linked}
-                aria-label={t(`${does}“${place.name}”`, `${does}: ${place.name}`)}
+                aria-label={
+                  linked
+                    ? t('已关联“{name}”', 'Linked: {name}', { name: place.name })
+                    : t('关联“{name}”', 'Link: {name}', { name: place.name })
+                }
                 {...(linked && tip(t('取消关联', 'Remove link')))}
                 onClick={() => onChange(linked ? null : place.id)}
               >
@@ -178,7 +194,7 @@ export function SelectDialog({
     const found = {
       ...(start < 0 && { start: t('请选择入住日', 'Choose the check-in day') }),
       ...(end <= Math.max(0, start) && {
-        end: end < 0 ? t('请选择退房日', 'Choose the check-out day') : t('退房日须晚于入住日', 'Must be after check-in'),
+        end: end < 0 ? t('请选择退房日', 'Choose the check-out day') : t('退房日须晚于入住日', 'Check-out must be after check-in'),
       }),
     };
     setProblems(found);
@@ -200,31 +216,32 @@ export function SelectDialog({
         });
         const { name } = candidate;
         const added = filed
-          ? t(`${name} 已添加为旅行地点`, `${name} was added as a place`)
-          : t(`${name} 已加入行程`, `${name} was added to the trip`);
+          ? t('{name} 已添加为旅行地点', '{name} was added as a place', { name })
+          : t('{name} 已加入行程', '{name} was added to the trip', { name });
         const trouble = [
           kept &&
             t(
               '行程里另有这个地点的安排，可能是原来的日期，请到 TREK 中核对。',
-              'The trip has something else for this place, perhaps on the dates it had before. Please check it in TREK.',
+              'The trip already has something else for this place, possibly on its earlier dates. Check it in TREK.',
             ),
           left &&
             t(
-              `上次新建的地点“${choices!.made ?? name}”还在行程里，不需要的话请到 TREK 中删除。`,
-              `The place “${choices!.made ?? name}”, created last time, is still in the trip. If you do not need it, delete it in TREK.`,
+              '上次新建的地点“{name}”还在行程里，不需要的话请到 TREK 中删除。',
+              'The place “{name}”, created last time, is still in the trip. If you do not need it, delete it in TREK.',
+              { name: choices!.made ?? name },
             ),
         ].filter(Boolean);
         // Only what somebody has to do something about is told in full.
         const text = already
           ? t('该候选已在行程中', 'It was already in the trip')
           : trouble.length
-            ? [added + t('。', '.'), ...trouble].join(t('', ' '))
+            ? sentences([stopped(added), ...trouble])
             : added;
         onClose();
         const goes = files && !filed && !trouble.length;
         if (!goes) {
-          const waits = files && !filed ? t('核对前，这个对比先不归档。', ' Until then, this comparison is not archived.') : '';
-          notify(trouble.length ? 'error' : 'success', text + waits);
+          const waits = files && !filed && t('核对前，这个对比先不归档。', 'This comparison will not be archived until you have checked.');
+          notify(trouble.length ? 'error' : 'success', sentences([text, waits]));
         }
         await onSaved();
         const shown = already || filed ? undefined : onChosen();
@@ -245,7 +262,7 @@ export function SelectDialog({
   }
 
   const shared = {
-    does: filed ? t('添加地点', 'Add place') : candidate.in_trip === 'partial' ? t('继续加入', 'Finish adding') : t('加入行程', 'Add to trip'),
+    does: filed ? t('添加地点', 'Add place') : candidate.in_trip === 'partial' ? t('继续加入', 'Continue adding') : t('加入行程', 'Add to trip'),
     about: comparison.title,
     title: candidate.name,
     tile: face ? <img src={face} alt="" /> : <TypeIcon type={type} />,
@@ -256,7 +273,7 @@ export function SelectDialog({
     ['', none],
     ...(choices?.days ?? []).map((day): [string, string] => [String(day.id), dayName(day)]),
   ];
-  const choose = t('请选择', 'Choose');
+  const choose = tFor('day', '请选择', 'Choose');
   const told = warnings.length > 0 && (
     <ul className="warnings">
       {warnings.map((warning) => (
@@ -290,28 +307,33 @@ export function SelectDialog({
             <div>
               <p>
                 {place
-                  ? t(`已关联“${place.name}”，将更新信息至该地点。`, `Linked to “${place.name}”. Its details will be updated.`)
+                  ? t('已关联“{name}”，会更新这个地点的信息。', 'Linked to “{name}”. Its details will be updated.', { name: place.name })
                   : choices.made
                     ? t(
-                        `会继续用上次新建的“${choices.made}”，不会再新建一个。`,
-                        `“${choices.made}”, created last time, is used again. No other one is created.`,
-                      )
+                      '会继续用上次新建的“{name}”，不会再新建一个。',
+                      '“{name}”, created last time, will be used again. No new place will be created.',
+                      { name: choices.made },
+                    )
                     : t('没有已关联的地点，将添加新的地点。', 'No place is linked, so a new one will be added.')}
               </p>
               {(place || some) && (
                 <p className="sub">
-                  {place && t('只补上空着的内容，已有的不会改动。', 'Only what is empty is filled in; the rest stays as it is. ')}
-                  {some?.seen}
+                  {sentences([
+                    place && t('只补上空着的内容，已有的不会改动。', 'Only empty fields are filled in. Everything else stays as it is.'),
+                    some?.seen,
+                  ])}
                 </p>
               )}
             </div>
             {books && (
               <div>
-                <p>{t(`是否也需要 ${manifest.name} 为您创建预订？`, `Should ${manifest.name} create a booking for you as well?`)}</p>
+                <p>{t('是否也需要 {app} 为您创建预订？', 'Should {app} create a booking for you as well?', { app: manifest.name })}</p>
                 <p className="sub">
-                  {t('只记在 TREK 里，状态为“待确认”，不会向商家预订。', 'It is only noted in TREK, as “Pending”. Nothing is booked with the provider.')}
-                  {stay && !undated && t('住宿日期一并写入。', ' The dates of the stay go along with it.')}
-                  {some?.written}
+                  {sentences([
+                    t('只记在 TREK 里，状态为“待确认”，不会向商家预订。', 'It is only noted in TREK, as “Pending”. Nothing is booked with the provider.'),
+                    stay && !undated && t('住宿日期一并写入。', 'The dates of the stay are added too.'),
+                    some?.written,
+                  ])}
                 </p>
               </div>
             )}
@@ -339,7 +361,7 @@ export function SelectDialog({
                 )}
               </div>
             )}
-            {!filed && <Tick label={t('加入行程后，把这个对比归档', 'Then archive this comparison')} checked={files} onChange={setFiles} />}
+            {!filed && <Tick label={t('加入行程后，把这个对比归档', 'Archive this comparison afterwards')} checked={files} onChange={setFiles} />}
           </Dialog>
         )}
       </Presence>

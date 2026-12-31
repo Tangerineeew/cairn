@@ -44,7 +44,7 @@ function Tile({ trip, one, current, onOpen, onRestore }: TileProps) {
         <button
           type="button"
           className="tool file"
-          aria-label={t(`恢复对比“${one.title}”`, `Restore the comparison “${one.title}”`)}
+          aria-label={t('恢复对比“{title}”', 'Restore comparison “{title}”', { title: one.title })}
           onClick={onRestore}
         >
           <Icon name="restore" />
@@ -186,7 +186,7 @@ export function Deck({
         <Segmented
           label={t('显示哪些对比', 'Which comparisons to show')}
           options={[
-            ['shelved', t('对比', 'Active'), <Icon name="overview" />],
+            ['shelved', t('进行中', 'Active'), <Icon name="overview" />],
             ['filed', t('已归档', 'Archived'), <Icon name="shelve" />],
           ]}
           value={part}

@@ -36,9 +36,9 @@ export function offersOf(comparison: Comparison, rates: Rates): Offer[] {
     const apart =
       by === 'price'
         ? live.some(({ id }) => judge(criterion, comparison, rates).get(id)?.fair === false) &&
-          t('条件不同的价格不能直接比，排在后面', 'Prices on other terms cannot be compared and come after')
+          t('条件不同的价格不能直接比，排在后面', 'Prices on different terms cannot be compared directly, so they come last')
         : sitesOf(live, criterion.id).sites.length > 1 &&
-          t('不同网站的评分不能直接比，按网站分开排', 'Ratings of different sites cannot be compared, so each is sorted by itself');
+          t('不同网站的评分不能直接比，按网站分开排', 'Ratings from different sites cannot be compared directly, so each site is sorted separately');
     return [{ by, name: criterionName(criterion), note: apart || undefined }];
   });
   return [

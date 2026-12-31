@@ -1,6 +1,6 @@
 import { pageInfo } from '../shared/page-info.cjs';
 import type { ReadResult } from './api';
-import { t } from './i18n';
+import { t, tFor } from './i18n';
 import manifest from '../trek-plugin.json';
 
 // Runs on the lodging site itself: collects what the page says about itself, plus its picture, and copies it. It reads only
@@ -20,27 +20,46 @@ document.body.append(d);setTimeout(()=>d.remove(),4000)})()`;
 
 // It goes on speaking the language it was dragged in.
 export const bookmarkHref = () => {
-  const done = t(`已复制，请回到 ${manifest.name} 粘贴`, `Copied. Go back to ${manifest.name} and paste`);
-  const code = script(done, t('复制失败，请重试', 'Could not copy. Please try again'));
+  const done = t('已复制，请回到 {app} 粘贴', 'Copied. Go back to {app} and paste', { app: manifest.name });
+  const code = script(done, t('复制失败，请重试', 'Could not copy. Try again'));
   return `javascript:${encodeURIComponent(code.replace(/\n/g, ''))}`;
 };
 
 // The bookmark under the one name it has everywhere. What it copies does not depend on that, so one installed under another goes on
 // working.
-export const bookmarkName = () => t(`${manifest.name} 一键拾取`, `${manifest.name} Quick Pick`);
+export const bookmarkName = () => t('{app} 一键拾取', '{app} Quick Pick', { app: manifest.name });
 
 // What a browser calls its bar, how to bring that up, and what adding a bookmark by hand is called there. Safari has no such entry. The
 // words are those of the browsers themselves, read 2026-12-30.
 export function wordsOf(userAgent: string) {
-  const keys = t('Mac 按 ⌘⇧B，Windows 和 Linux 按 Ctrl+Shift+B', 'press ⌘⇧B on a Mac, or Ctrl+Shift+B on Windows and Linux');
-  const words = (bar: string, add: string, url: string, show = keys) => ({ bar, add, url, hint: t(`${bar}没有显示？${show}。`, `No ${bar}? ${show[0].toUpperCase()}${show.slice(1)}.`) });
-  if (/ Edg\//.test(userAgent)) return words(t('收藏夹栏', 'favorites bar'), t('“添加页面”', '“Add page”'), '“URL”');
-  if (/ Firefox\//.test(userAgent)) return words(t('书签工具栏', 'bookmarks toolbar'), t('“新建书签”', '“Add Bookmark”'), t('“网址”', '“URL”'));
-  if (/ Version\/.* Safari\//.test(userAgent)) return words(t('个人收藏栏', 'favorites bar'), '', t('“地址”', '“Address”'), t('选取“显示”>“显示个人收藏栏”', 'choose View > Show Favorites Bar'));
+  const words = (bar: string, add: string, url: string, hint: string) => ({ bar, add, url, hint });
+  const keys = (bar: string) =>
+    t('{bar}没有显示？Mac 按 ⌘⇧B，Windows 和 Linux 按 Ctrl+Shift+B。', 'No {bar}? Press ⌘⇧B on a Mac, or Ctrl+Shift+B on Windows and Linux.', {
+      bar,
+    });
+  const url = t('“网址”', '“URL”');
+  if (/ Edg\//.test(userAgent)) {
+    const bar = tFor('Edge', '收藏夹栏', 'favorites bar');
+    return words(bar, tFor('Edge', '“添加页面”', '“Add page”'), tFor('Edge', '“URL”', '“URL”'), keys(bar));
+  }
+  if (/ Firefox\//.test(userAgent)) {
+    const bar = t('书签工具栏', 'bookmarks toolbar');
+    return words(bar, t('“新建书签”', '“Add Bookmark”'), url, keys(bar));
+  }
+  if (/ Version\/.* Safari\//.test(userAgent)) {
+    const bar = tFor('Safari', '个人收藏栏', 'favorites bar');
+    const hint = t('{bar}没有显示？选取“显示”>“显示个人收藏栏”。', 'No {bar}? Choose View > Show Favorites Bar.', { bar });
+    return words(bar, '', t('“地址”', '“Address”'), hint);
+  }
   const bar = t('书签栏', 'bookmarks bar');
   // Others built on Chrome add a name of their own.
-  if (/ Chrome\/\S+ Safari\/\S+$/.test(userAgent)) return words(bar, t('“添加网页”', '“Add page”'), t('“网址”', '“URL”'));
-  return words(bar, t('“添加网页”或“新建书签”', '“Add page” or “Add bookmark”'), t('“网址”或“URL”', '“URL” or “Address”'), t(`多数浏览器里，${keys}`, `in most browsers, ${keys}`));
+  if (/ Chrome\/\S+ Safari\/\S+$/.test(userAgent)) return words(bar, tFor('Chrome', '“添加网页”', '“Add page”'), url, keys(bar));
+  const hint = t(
+    '{bar}没有显示？多数浏览器里，Mac 按 ⌘⇧B，Windows 和 Linux 按 Ctrl+Shift+B。',
+    'No {bar}? In most browsers, press ⌘⇧B on a Mac, or Ctrl+Shift+B on Windows and Linux.',
+    { bar },
+  );
+  return words(bar, t('“添加网页”或“新建书签”', '“Add page” or “Add bookmark”'), t('“网址”或“URL”', '“URL” or “Address”'), hint);
 }
 
 // What the button copied, or null for any other text. The page wrote it, so it is read as defensively as one the server fetched.

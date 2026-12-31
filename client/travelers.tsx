@@ -1,5 +1,5 @@
 import { Avatar, Field, Icon, Opened, Tick, useOpened } from './ui';
-import { t } from './i18n';
+import { labelled, list, t } from './i18n';
 import type { Comparison, Member } from './api';
 
 type For = Pick<Comparison, 'travelers'>;
@@ -8,7 +8,7 @@ export const isFor = ({ travelers }: For, id: number) => !travelers || travelers
 export const going = (of: For, members: Member[]) => members.filter(({ id }) => isFor(of, id));
 // Those of them whose scores count, and who are waited for: a guest has no account to score with.
 export const scorers = (of: For, members: Member[]) => going(of, members).filter(({ guest }) => !guest);
-export const namesOf = (people: Member[]) => people.map(({ name }) => name).join(t('、', ', '));
+export const namesOf = (people: Member[]) => list(people.map(({ name }) => name));
 
 // What adding a candidate to the trip has to say when only some come along: that everyone will see it, and who goes. TREK takes the
 // travelers of a booking from nobody but its own form, so their names stand in the notes of one.
@@ -16,10 +16,10 @@ export function addingFor(of: For, members: Member[]) {
   if (!of.travelers) return null;
   const names = namesOf(going(of, members));
   return {
-    seen: t('加入后，旅行的所有成员都看得到。', 'Once added, everyone in the trip can see it.'),
+    seen: t('加入后，旅行的所有成员都看得到。', 'Once added, everyone on the trip can see it.'),
     ...(names && {
-      line: t(`出行人：${names}`, `Travelers: ${names}`),
-      written: t('出行人的名字写进备注。', ' The travelers are named in its notes.'),
+      line: t('出行人：{names}', 'Travelers: {names}', { names }),
+      written: t('出行人的名字写进备注。', 'The travelers\' names are added to its notes.'),
     }),
   };
 }
@@ -47,7 +47,7 @@ export function TravelersField({
   const ids = value ?? members.map(({ id }) => id);
   const put = (next: number[]) => onChange(members.every(({ id }) => next.includes(id)) ? null : next);
   return (
-    <Field part="travelers" label={label} hint={t('只有选中的人能看到这个对比。', 'Only those chosen can see this comparison.')} error={error}>
+    <Field part="travelers" label={label} hint={t('只有选中的人能看到这个对比。', 'Only the people you choose can see this comparison.')} error={error}>
       <span className="select picks">
         <button
           type="button"
@@ -66,9 +66,9 @@ export function TravelersField({
             ))}
           </span>
           {chosen.length ? (
-            <span>{value ? namesOf(chosen) : t(`全员（${members.length} 人）`, `Everyone (${members.length})`)}</span>
+            <span>{value ? namesOf(chosen) : t('全员（{n} 人）', 'Everyone ({n})', { n: members.length })}</span>
           ) : (
-            <span className="sub">{t('选择出行人', 'Assign travelers')}</span>
+            <span className="sub">{t('选择出行人', 'Choose travelers')}</span>
           )}
         </button>
         <Icon name="down" />
@@ -96,7 +96,7 @@ export function TravelersField({
                 onChange={(on) => put(on ? [...ids, member.id] : ids.filter((id) => id !== member.id))}
               />
             ))}
-            <p className="sub">{t('还没加入这次旅行的人，要先在 TREK 里邀请。', 'Anyone who is not in this trip yet has to be invited in TREK first.')}</p>
+            <p className="sub">{t('还没加入这次旅行的人，要先在 TREK 里邀请。', 'Anyone who is not on this trip yet has to be invited in TREK first.')}</p>
           </div>
         </Opened>
       </span>
@@ -122,7 +122,7 @@ export function People({ comparison, members, late, onEdit }: PeopleProps) {
         type="button"
         ref={from}
         className="people"
-        aria-label={t(`${label}：${namesOf(people)}`, `${label}: ${namesOf(people)}`)}
+        aria-label={labelled(label, namesOf(people))}
         aria-haspopup="dialog"
         aria-expanded={opened.open}
         onClick={toggle}
@@ -164,10 +164,10 @@ export function People({ comparison, members, late, onEdit }: PeopleProps) {
 export const Stranded = ({ onEdit }: { onEdit: () => void }) => (
   <p className="taken" role="status">
     <span className="grow">
-      {t('出行人里已经没有能打开这个对比的人，现在只有你能看到它。', 'None of its travelers can open this comparison any more, so only you can see it.')}
+      {t('出行人里已经没有能打开这个对比的人，现在只有你能看到它。', 'None of its travelers can open this comparison anymore. Only you can see it now.')}
     </span>
     <button type="button" className="tool" onClick={onEdit}>
-      {t('重新选择出行人', 'Assign travelers again')}
+      {t('重新选择出行人', 'Choose travelers again')}
     </button>
   </p>
 );

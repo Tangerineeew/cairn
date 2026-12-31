@@ -53,7 +53,7 @@ export function useSort({ trip, comparison, members, rates }: On) {
     arrange(ids: string[]) {
       put({ ...startOf('custom'), ids });
       if (custom) return;
-      notify('success', t('已改为自定义排序。', 'Now sorted by hand.'), { label: t('撤销', 'Undo'), run: () => put(sort) });
+      notify('success', t('已改为自定义排序。', 'Now in custom order.'), { label: t('撤销', 'Undo'), run: () => put(sort) });
     },
   };
 }

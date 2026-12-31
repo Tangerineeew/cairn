@@ -17,7 +17,21 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { asNumber, count, dateRange, daysAfter, fullDate, isRtl, many, monthName, plain, readDate, readTime, t, weekdays } from './i18n';
+import {
+  asNumber,
+  count,
+  dateRange,
+  daysAfter,
+  fullDate,
+  isRtl,
+  monthName,
+  plain,
+  readDate,
+  readTime,
+  t,
+  weekdays,
+  yearName,
+} from './i18n';
 import type { Member } from './api';
 
 // Whether TREK shows its phone layout. The controls that differ between the two ask for it here.
@@ -35,7 +49,7 @@ export const colourOf = ({ place }: Pick<Member, 'place'>) => COLOURS[place % CO
 
 // `bare` is one with the name beside it.
 export function Avatar({ member, style, late, bare }: { member: Member; style?: CSSProperties; late?: boolean; bare?: boolean }) {
-  const hint = late ? t(`${member.name} 尚未完成打分`, `${member.name} is still scoring`) : member.name;
+  const hint = late ? t('{name} 尚未完成打分', '{name} is still scoring', { name: member.name }) : member.name;
   return (
     <span
       className="avatar"
@@ -89,6 +103,15 @@ const PATHS = {
   picture: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2',
   list: 'M10 6h11M10 12h11M10 18h11M3 6l1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2',
+  bold: 'M6 4h7.5a4 4 0 0 1 0 8H6zM6 12h8.5a4 4 0 0 1 0 8H6z',
+  italic: 'M19 4h-9M14 20H5M15 4 9 20',
+  strike: 'M16.5 7A4.5 4.5 0 0 0 12 4c-3 0-5 1.6-5 4 0 1.7 1 3 3 4M4 12h16M14.5 12c1.7.9 2.5 2.2 2.5 3.8 0 2.5-2 4.2-5 4.2-2.7 0-4.6-1.2-5.3-3.4',
+  code: 'm16 18 6-6-6-6M8 6l-6 6 6 6',
+  bullets: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
+  numbers: 'M11 6h10M11 12h10M11 18h10M4 4.5 5.5 4v5M4 9h3M4 15.5a1.5 1.5 0 1 1 2.6 1L4 20h3',
+  quote:
+    'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z' +
+    'M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z',
   note: 'M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9ZM15 3v6h6M7 13h7M7 17h5',
   phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z',
   mail: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM22 7l-9 5.7a2 2 0 0 1-2 0L2 7',
@@ -395,7 +418,7 @@ export function Dialog({
     const sure =
       entered === before ||
       (await window.trek.confirm({
-        message: t('放弃未保存的内容？', 'Discard what you entered?'),
+        message: t('放弃未保存的内容？', 'Discard unsaved changes?'),
         confirmLabel: t('放弃', 'Discard'),
         cancelLabel: t('继续填写', 'Keep editing'),
         danger: true,
@@ -974,7 +997,7 @@ export const pressed = (run?: () => void) =>
   });
 // The same for the keyboard and for screen readers, and the sign that it can be done.
 export const Mend = ({ label, run }: { label: string; run: () => void }) => (
-  <button type="button" className="mend" aria-label={t(`编辑${label}`, `Edit ${label}`)} onClick={run}>
+  <button type="button" className="mend" aria-label={t('编辑{label}', 'Edit {label}', { label })} onClick={run}>
     <Icon name="edit" />
   </button>
 );
@@ -1006,8 +1029,8 @@ export function Stepper({
   return (
     <span className="stepper" data-wrong={wrong || undefined}>
       <Input kind="count" value={value} wrong={wrong} maxLength={2} onChange={onChange} />
-      {step(-1, t(`减少${label}`, `Fewer: ${label}`), 'minus')}
-      {step(1, t(`增加${label}`, `More: ${label}`), 'plus')}
+      {step(-1, t('减少{label}', 'Fewer: {label}', { label }), 'minus')}
+      {step(1, t('增加{label}', 'More: {label}', { label }), 'plus')}
     </span>
   );
 }
@@ -1212,7 +1235,7 @@ export function Listed<T extends string>({
       {list}
       {!found.length && (
         <p className="sub none" role="status">
-          {t('没有匹配的结果', 'Nothing matches')}
+          {t('没有匹配的结果', 'No matches')}
         </p>
       )}
     </>
@@ -1489,7 +1512,7 @@ export function Adding({
   const typed = value.trim();
   const found: Option[] = options.filter(({ text }) => plain(text).includes(plain(typed)));
   if (typed && !found.some(({ text }) => plain(text) === plain(typed)))
-    found.push({ id: typed, text: t(`新建“${typed}”`, `New: “${typed}”`) });
+    found.push({ id: typed, text: t('新建“{text}”', 'New: “{text}”', { text: typed }) });
   const pick = (text: string) => {
     setAt(-1);
     onAdd(text);
@@ -1716,7 +1739,7 @@ export function Calendar({
       <div className="turns">
         {turn(-1, years ? t('上一年', 'Previous year') : t('上个月', 'Previous month'), 'back')}
         <button type="button" className="tool" aria-expanded={years} onClick={() => setYears(!years)}>
-          {years ? at.slice(0, 4) : monthName(first)}
+          {years ? yearName(at) : monthName(first)}
           <Icon name="down" />
         </button>
         {turn(1, years ? t('下一年', 'Next year') : t('下个月', 'Next month'), 'next')}
@@ -1793,11 +1816,11 @@ export function Calendar({
 // A booking in TREK can only be on a day of its trip, so the dates that become one keep to those.
 export type Bounds = { start: string | null; end: string | null };
 const boundsText = ({ start, end }: Bounds) =>
-  start && end ? t(`行程日期：${dateRange(start, end)}`, `Trip dates: ${dateRange(start, end)}`) : undefined;
+  start && end ? t('行程日期：{dates}', 'Trip dates: {dates}', { dates: dateRange(start, end) }) : undefined;
 // The system's own choice of dates on a phone may offer others.
 export const outside = (name: string, day: string, trip: Bounds): Record<string, string> =>
   day && trip.start && trip.end && (day < trip.start || day > trip.end)
-    ? { [name]: t(`须在行程日期内（${dateRange(trip.start, trip.end)}）`, `Must be within the trip (${dateRange(trip.start, trip.end)})`) }
+    ? { [name]: t('须在行程日期内（{dates}）', 'Must be within the trip ({dates})', { dates: dateRange(trip.start, trip.end) }) }
     : {};
 
 type End = { label: string; icon?: ReactNode; value: string; wrong?: string; onChange: (day: string) => void };
@@ -1856,7 +1879,7 @@ export function Dates({
               value={end.value}
               show={fullDate}
               read={(text) => readDate(text, (index && from.value) || start)}
-              problem={t(`无法识别“${end.label}”中的日期`, `The date in “${end.label}” cannot be read`)}
+              problem={t('无法识别“{label}”中的日期', 'Could not read the date in “{label}”', { label: end.label })}
               wrong={!!end.wrong}
               open={open === index}
               onOpen={() => setOpen(index)}
@@ -1885,7 +1908,7 @@ export function Dates({
             min={earliest(open)}
             max={max}
             bounds={bounds}
-            note={stay > 0 ? t(`${stay} 晚`, many(stay, 'night')) : undefined}
+            note={stay > 0 ? t('{n} 晚', '{n, plural, one {# night} other {# nights}}', { n: stay }) : undefined}
             onPick={pick}
             onClear={() => {
               ends[open]!.onChange('');
@@ -1913,7 +1936,7 @@ export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { w
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   if (phone) return <Input kind="time" aria-label={label} value={value} wrong={wrong} onChange={onChange} />;
-  const dial = (part: number, by: number, name: string) => {
+  const dial = (part: number, by: number, name: string, more: string, less: string) => {
     const turn = (way: 1 | -1, label: string, icon: IconName) => (
       <button type="button" className="round" aria-label={label} onClick={() => onChange(clockAfter(value, way * by))}>
         <Icon name={icon} />
@@ -1921,9 +1944,9 @@ export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { w
     );
     return (
       <div className="dial" role="group" aria-label={name}>
-        {turn(1, t(`增加${name}`, `${name} up`), 'up')}
+        {turn(1, more, 'up')}
         <b>{value ? value.split(':')[part] : '--'}</b>
-        {turn(-1, t(`减少${name}`, `${name} down`), 'down')}
+        {turn(-1, less, 'down')}
       </div>
     );
   };
@@ -1937,7 +1960,7 @@ export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { w
         show={(time) => time}
         read={readTime}
         step={(by) => clockAfter(value, by * 5)}
-        problem={t(`无法识别“${label}”中的时间`, `The time in “${label}” cannot be read`)}
+        problem={t('无法识别“{label}”中的时间', 'Could not read the time in “{label}”', { label })}
         wrong={wrong}
         open={open}
         onOpen={() => setOpen(true)}
@@ -1955,9 +1978,9 @@ export function Time({ label, value, wrong, onChange }: Omit<End, 'wrong'> & { w
           }}
         >
           <div className="clock" dir="ltr">
-            {dial(0, HOUR, t('小时', 'Hour'))}
+            {dial(0, HOUR, t('小时', 'Hour'), t('增加小时', 'Hour up'), t('减少小时', 'Hour down'))}
             <b>:</b>
-            {dial(1, 5, t('分钟', 'Minute'))}
+            {dial(1, 5, t('分钟', 'Minute'), t('增加分钟', 'Minute up'), t('减少分钟', 'Minute down'))}
             {value && (
               <button type="button" className="link" onClick={() => onChange('')}>
                 {t('清除', 'Clear')}

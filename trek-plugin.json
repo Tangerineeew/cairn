@@ -7,7 +7,7 @@
   "type": "trip-page",
   "author": "Tangerineeew",
   "icon": "Signpost",
-  "trek": ">=5.3.0",
+  "trek": ">=5.0.0",
   "nativeModules": false,
   "permissions": [
     "db:own",

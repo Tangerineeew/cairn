@@ -5,7 +5,7 @@ import { apart, joined, placed, widened, type Lined } from './lines';
 import { Menu, tip } from './ui';
 import { useCarrying } from './sorting';
 import { runsOf } from './derive';
-import { t } from './i18n';
+import { quoted, quotedList, t } from './i18n';
 import { AUTO, isShared, WHOLE } from '../shared/lines.cjs';
 import type { Candidate } from './api';
 
@@ -26,7 +26,7 @@ export function LayoutField<T extends Lined>({ rows, candidates, onChange }: Pro
   const keysOf = (run: number) => runs[run]?.criteria.map(({ key }) => key) ?? [];
   const lineOf = (key: string, all = runs) => all.findIndex(({ criteria }) => criteria.some((one) => one.key === key));
   const nameOf = ({ label }: Lined) => label.trim() || t('未命名', 'Unnamed');
-  const quoted = (list: Lined[]) => list.map((one) => t(`“${nameOf(one)}”`, `“${nameOf(one)}”`)).join(t('', ', '));
+  const namesOf = (all: Lined[]) => quotedList(all.map(nameOf));
   const beside = (key: string, all = runs) => all[lineOf(key, all)].criteria.filter((one) => one.key !== key);
 
   // What it became is said, and the keyboard stays on it, although it may now be in another line.
@@ -37,14 +37,17 @@ export function LayoutField<T extends Lined>({ rows, candidates, onChange }: Pro
     const row = next.find((one) => one.key === key)!;
     const others = beside(key, all);
     const run = lineOf(key, all);
-    const line = t(`第 ${run + 1} 行，共 ${all.length} 行`, `line ${run + 1} of ${all.length}`);
+    const place = { name: nameOf(row), line: run + 1, lines: all.length };
     // Without its number a move within the line would be said in the same words, and so not at all.
     const at = all[run].criteria.findIndex((one) => one.key === key) + 1;
-    const place = others.length ? t(`${line}，第 ${at} 项`, `${line}, item ${at}`) : line;
     setSaid(
       others.length
-        ? t(`“${nameOf(row)}”与${quoted(others)}同一行，${place}`, `“${nameOf(row)}” shares a line with ${quoted(others)}, ${place}`)
-        : t(`“${nameOf(row)}”单独一行，${place}`, `“${nameOf(row)}” has a line of its own, ${place}`),
+        ? t(
+            '“{name}”与{others}同一行，第 {line} 行，共 {lines} 行，第 {at} 项',
+            '“{name}” shares a line with {others}, line {line} of {lines}, item {at}',
+            { ...place, others: namesOf(others), at },
+          )
+        : t('“{name}”单独一行，第 {line} 行，共 {lines} 行', '“{name}” has a line of its own, line {line} of {lines}', place),
     );
   }
   const join = (key: string, run: number, at: number) => change(key, joined(rows, key, keysOf(run).filter((one) => one !== key), at));
@@ -120,26 +123,36 @@ export function LayoutField<T extends Lined>({ rows, candidates, onChange }: Pro
     const run = lineOf(key);
     const others = beside(key);
     const shared = isShared(line);
-    const onto = (to: number, at: number, label: string) =>
-      runs[to] ? [{ label: `${label}${quoted(runs[to].criteria)}`, on: false, run: () => join(key, to, at) }] : [];
+    const onto = (to: number, at: number, label: (names: { names: string }) => string) =>
+      runs[to] ? [{ label: label({ names: namesOf(runs[to].criteria) }), on: false, run: () => join(key, to, at) }] : [];
     return [
       { label: t('自动', 'Automatic'), on: line === AUTO, run: () => change(key, widened(rows, key, AUTO)) },
-      ...(shared ? [{ label: t(`并排：与${quoted(others)}`, `Side by side with ${quoted(others)}`), on: true, run: () => {} }] : []),
-      ...onto(run - 1, keysOf(run - 1).length, t('并排：与上一行的', 'Side by side with the line above: ')),
-      ...onto(run + 1, 0, t('并排：与下一行的', 'Side by side with the line below: ')),
+      ...(shared ? [{ label: t('并排：与{names}', 'Side by side with {names}', { names: namesOf(others) }), on: true, run: () => {} }] : []),
+      ...onto(run - 1, keysOf(run - 1).length, (names) => t('并排：与上一行的{names}', 'Side by side with the line above: {names}', names)),
+      ...onto(run + 1, 0, (names) => t('并排：与下一行的{names}', 'Side by side with the line below: {names}', names)),
       { label: t('整行', 'Full line'), on: line === WHOLE, run: () => change(key, widened(rows, key, WHOLE)) },
     ];
   }
   const stateOf = (line: string) => (line === AUTO ? t('自动', 'Auto') : line === WHOLE ? t('整行', 'Full') : t('并排', 'Shared'));
+  const layoutOf = (row: T, others: Lined[]) => {
+    const now = { name: nameOf(row), state: stateOf(row.line) };
+    return others.length
+      ? t('“{name}”的排版：{state}，与{names}同一行', 'Layout of “{name}”: {state}, on a line with {names}', { ...now, names: namesOf(others) })
+      : t('“{name}”的排版：{state}', 'Layout of “{name}”: {state}', now);
+  };
   // What letting go would do, said where the eye is not covered by the hand.
   const outcome = () => {
     if (!spot) return t('松开后位置不变', 'Let go to leave it where it was');
     if (spot.at === undefined) return t('松开后单独一行', 'Let go for a line of its own');
     const mates = runs[spot.run].criteria.filter(({ key }) => key !== held?.key);
     const more = mates.length - 1;
-    const first = quoted(mates.slice(0, 1));
-    const named = more > 1 ? t(`${first}等 ${mates.length} 项`, `${first} and ${more} more`) : quoted(mates);
-    return t(`松开后与${named}同一行`, `Let go to share the line with ${named}`);
+    return more > 1
+      ? t('松开后与{name}等 {n} 项同一行', 'Let go to share the line with {name} and {more} more', {
+          name: quoted(nameOf(mates[0])),
+          n: mates.length,
+          more,
+        })
+      : t('松开后与{names}同一行', 'Let go to share the line with {names}', { names: namesOf(mates) });
   };
   return (
     <>
@@ -147,8 +160,8 @@ export function LayoutField<T extends Lined>({ rows, candidates, onChange }: Pro
       <p className="sub aim">
         <span>
           {t(
-            '拖到同一行即可并排，拖到两行之间则单独一行。点按可从菜单选择。窄屏会自动折行。',
-            'Drag onto a line to share it, or between two lines for one of its own. Press for a menu. A narrow screen wraps them.',
+            '拖到同一行即可并排，拖到两行之间则单独一行。点击可从菜单选择。窄屏会自动折行。',
+            'Drag onto a line to share it, or between two lines for a line of its own. Press to choose from a menu. On a narrow screen, lines wrap.',
           )}
         </span>
         {held && <strong>{outcome()}</strong>}
@@ -182,11 +195,8 @@ export function LayoutField<T extends Lined>({ rows, candidates, onChange }: Pro
                       {/* No wider than its words while it is carried, to leave the line below in sight, and still under the hand. */}
                       <span style={at ? { translate: `calc(${at.x + at.grab}px - ${(at.grab / at.width) * 100}%) ${at.y}px` } : undefined}>
                         <Menu
-                          label={t(
-                            `“${nameOf(row)}”的排版：${stateOf(row.line)}${others.length ? `，与${quoted(others)}同一行` : ''}`,
-                            `Layout of “${nameOf(row)}”: ${stateOf(row.line)}${others.length ? `, on a line with ${quoted(others)}` : ''}`,
-                          )}
-                          hint={tip(t('点按设置，拖动排版', 'Press to set, drag to arrange'), 'ArrowLeft ArrowRight ArrowUp ArrowDown')}
+                          label={layoutOf(row, others)}
+                          hint={tip(t('点击设置，拖动排版', 'Press to set, drag to arrange'), 'ArrowLeft ArrowRight ArrowUp ArrowDown')}
                           face={
                             <>
                               <CriterionIcon criterion={row} typed />

@@ -1,44 +1,66 @@
 import type { CSSProperties } from 'react';
-import { BOOKING_TYPES, BUILT_IN, partsOf, pictureLabel, type BookingType, type Words } from '../shared/booking-types.cjs';
+import {
+  BOOKING_TYPES,
+  BUILT_IN,
+  keptLabel,
+  partsOf,
+  pictureLabel,
+  PICTURES,
+  type BookingType,
+  type Words,
+} from '../shared/booking-types.cjs';
 import { Glyph, Icon, Menu } from './ui';
-import { date, t } from './i18n';
+import { date, plain, t, tFor, timeRange } from './i18n';
 import { CRITERION_ICONS, TYPE_ICONS } from './criterion-icons';
 import { SELECTABLE } from '../shared/values.cjs';
 import { AUTO } from '../shared/lines.cjs';
 import type { Candidate, CriterionDraft } from './api';
 
-export const said = ([zh, en]: Words) => t(zh, en);
+// The words of the tables in `shared`, which are the same for different things: a type, a criterion and an option are called Parking.
+type Use = 'type' | 'example' | 'top score' | 'booked for' | 'criterion' | 'option' | 'picture';
+export const said = ([zh, en]: Words, use: Use) => tFor(use, zh, en);
 
 // What a picture shows, as its reader calls it.
 export function pictureName(label: string) {
   const words = pictureLabel(label);
-  return words ? said(words) : label;
+  return words ? said(words, 'picture') : label;
 }
+export const keptPicture = (text: string) =>
+  PICTURES.find((words) => plain(said(words, 'picture')) === plain(text))?.[1] ?? keptLabel(text);
 
-// The criteria a comparison starts from are stored in the language of whoever made it. As long as nobody has renamed them, they and
-// their options read in everybody's own; any other word stays as it was typed.
+// What a comparison starts from is stored in English, and was in Chinese for whoever read that until 2026-12-31. As long as nobody has
+// renamed them, criteria and their options read in everybody's own language; any other word stays as it was typed.
 type Named = Pick<CriterionDraft, 'label' | 'type'>;
-const builtIn = ({ label, type }: Named) => BUILT_IN.find((one) => one.type === type && one.label.includes(label));
+type Optioned = Named & Pick<CriterionDraft, 'options'>;
+const isOne = (words: Words, use: Use, text: string) => words.includes(text) || said(words, use) === text;
+const builtIn = ({ label, type }: Named) => BUILT_IN.find((one) => one.type === type && isOne(one.label, 'criterion', label));
 export function criterionName({ label, type }: Named) {
   const known = builtIn({ label, type });
-  return known ? said(known.label) : label;
+  return known ? said(known.label, 'criterion') : label;
 }
+function builtInOption({ label, type, options }: Optioned, option: string) {
+  if (!SELECTABLE.includes(type)) return undefined;
+  const isOption = (pair: Words) => (word: string) => isOne(pair, 'option', word);
+  // Known by its name, or by two of its options once it has another one: a single `None` says too little. One name may have had other
+  // options before.
+  return BUILT_IN.filter(
+    (one) => one.options && (isOne(one.label, 'criterion', label) || one.options.filter((pair) => options.some(isOption(pair))).length > 1),
+  ).flatMap((one) => one.options!).find((pair) => isOption(pair)(option));
+}
+export function optionName(criterion: Optioned, option: string) {
+  const words = builtInOption(criterion, option);
+  return words ? said(words, 'option') : option;
+}
+// The other way round: how what stands in a form is stored.
+export const keptCriterion = (criterion: Named) => builtIn(criterion)?.label[1] ?? criterion.label;
+export const keptOption = (criterion: Optioned, option: string) => builtInOption(criterion, option)?.[1] ?? option;
+
 // One that nobody renamed has its own icon, any other that of its type. Beside a checkbox that would be a second one, so there it is only
 // drawn where the icon says what is `typed` in.
 export function CriterionIcon({ criterion, typed }: { criterion: Named; typed?: boolean }) {
   const own = CRITERION_ICONS[builtIn(criterion)?.icon ?? ''];
   return own || typed || criterion.type !== 'bool' ? <Glyph path={own ?? TYPE_ICONS[criterion.type]} /> : null;
 }
-export function optionName({ label, type, options }: Named & Pick<CriterionDraft, 'options'>, option: string) {
-  if (!SELECTABLE.includes(type)) return option;
-  // Known by its name, or by two of its options once it has another one: a single `None` says too little. One name may have had other
-  // options before.
-  const words = BUILT_IN.filter(
-    (one) => one.options && (one.label.includes(label) || one.options.filter((pair) => pair.some((word) => options.includes(word))).length > 1),
-  ).flatMap((one) => one.options!).find((pair) => pair.includes(option));
-  return words ? said(words) : option;
-}
-
 export const TypeIcon = ({ type }: { type: BookingType }) => (
   <span className="type-icon" style={{ '--type': type.color } as CSSProperties}>
     <Glyph path={type.icon} />
@@ -48,9 +70,9 @@ export const TypeIcon = ({ type }: { type: BookingType }) => (
 // Only fills in a new comparison: every criterion can be changed or removed after that.
 export const startingCriteria = ({ criteria }: BookingType): CriterionDraft[] =>
   criteria.map(({ label, type, options = [], better = null, basis = 'total', unit = null }) => ({
-    label: said(label),
+    label: label[1],
     type,
-    options: options.map(said),
+    options: options.map(([, english]) => english),
     better,
     basis: type === 'money' ? basis : null,
     unit,
@@ -60,7 +82,7 @@ export const startingCriteria = ({ criteria }: BookingType): CriterionDraft[] =>
 // The icon of a comparison, which opens the list of types.
 export const TypeMenu = ({ type, onChange }: { type: BookingType; onChange: (type: BookingType) => void }) => (
   <Menu
-    label={t(`类型：${said(type.name)}`, `Type: ${said(type.name)}`)}
+    label={t('类型：{type}', 'Type: {type}', { type: said(type.name, 'type') })}
     face={
       <>
         <TypeIcon type={type} />
@@ -68,7 +90,7 @@ export const TypeMenu = ({ type, onChange }: { type: BookingType; onChange: (typ
       </>
     }
     items={BOOKING_TYPES.map((one) => ({
-      label: said(one.name),
+      label: said(one.name, 'type'),
       icon: <TypeIcon type={one} />,
       on: one.id === type.id,
       run: () => onChange(one),
@@ -82,21 +104,21 @@ export function timesText(candidate: Candidate, { stay, hours }: BookingType) {
     const [from, to] = [candidate.reservation_time, candidate.reservation_end_time].map(partsOf);
     const moment = (day: string | null, time: string | null) => [day && date(day), time].filter(Boolean).join(' ');
     // The day is named once when both are on it.
-    const times = [moment(from.date, from.time), moment(to.date === from.date ? null : to.date, to.time)].filter(Boolean).join(' – ');
-    return times && hours ? `${said(hours.booked)} ${times}` : times;
+    const times = timeRange([moment(from.date, from.time), moment(to.date === from.date ? null : to.date, to.time)]);
+    return times && hours ? `${said(hours.booked, 'booked for')} ${times}` : times;
   }
-  const arrival = [candidate.check_in, candidate.check_in_end].filter(Boolean).join(' – ');
+  const arrival = timeRange([candidate.check_in, candidate.check_in_end]);
   return [
-    arrival && t(`入住 ${arrival}`, `Check-in ${arrival}`),
-    candidate.check_out && t(`退房截止 ${candidate.check_out}`, `Check-out until ${candidate.check_out}`),
+    arrival && t('入住 {time}', 'Check-in {time}', { time: arrival }),
+    candidate.check_out && t('退房截止 {time}', 'Check-out by {time}', { time: candidate.check_out }),
   ]
     .filter(Boolean)
     .join(' · ');
 }
 export const stayClocks = (): ['check_in' | 'check_in_end' | 'check_out', string][] => [
   ['check_in', t('入住时间', 'Check-in time')],
-  ['check_in_end', t('入住截止', 'Check-in until')],
-  ['check_out', t('退房截止', 'Check-out until')],
+  ['check_in_end', t('入住截止', 'Check-in by')],
+  ['check_out', t('退房截止', 'Check-out by')],
 ];
 export const timesLabel = () => t('时间', 'Times');
 
@@ -115,7 +137,7 @@ export function TypePicker({ onPick }: { onPick: (type: BookingType) => void }) 
       {BOOKING_TYPES.map((type) => (
         <button type="button" key={type.id} onClick={() => onPick(type)}>
           <Stack type={type} />
-          <strong>{said(type.name)}</strong>
+          <strong>{said(type.name, 'type')}</strong>
         </button>
       ))}
     </div>

@@ -115,6 +115,8 @@ export type ReadResult = Partial<PageInfo> & { platform: string | null; site: st
 export type Context = { tripId: string | null; locale?: string; viewport?: { formFactor?: 'phone' | 'desktop' } };
 declare global {
   interface Window {
+    // By TREK's code of a language, from the files in client/locales.
+    cairnMessages?: Record<string, Record<string, string>>;
     trek: {
       onContext(callback: (context: Context) => void): () => void;
       onEvent(callback: (event: string) => void): () => void;
@@ -143,20 +145,20 @@ function explain(code: string) {
     case 'read_only':
       return t('你没有编辑这次旅行的权限。', 'You do not have permission to edit this trip.');
     case 'no_booking':
-      return t('你没有编辑预订的权限，可以只添加地点。', 'You do not have permission to edit bookings. You can add the place only.');
+      return t('你没有编辑预订的权限，可以只添加地点。', 'You do not have permission to edit bookings, but you can still add the place.');
     case 'gone':
       return t('这项内容已被删除，或者你已不在它的出行人里。', 'This was deleted, or you are no longer one of its travelers.');
     case 'not_member':
-      return t('有人已不在这次旅行里，请重新选择出行人。', 'Somebody is no longer in this trip. Please choose the travelers again.');
+      return t('有人已不在这次旅行里，请重新选择出行人。', 'Someone is no longer on this trip. Choose the travelers again.');
     case 'no_travelers':
       return t(
         '其他人刚改过出行人，这样保存就没有人能看到它了。请重新打开后再选择。',
-        'Somebody just changed the travelers, and saved like this nobody could see it. Open it again and choose.',
+        'Someone else just changed the travelers. If you saved now, nobody could see it. Open it again and choose the travelers.',
       );
     case 'not_traveler':
       return t('你不在这个对比的出行人里，不能打分。', 'You are not one of the travelers of this comparison, so you cannot score.');
     case 'place_gone':
-      return t('关联的地点已不在行程里，请重新确认。', 'The linked place is no longer in the trip. Please check again.');
+      return t('关联的地点已不在行程里，请重新确认。', 'The linked place is no longer in the trip. Check the link again.');
     case 'filed':
       return t(
         '这个对比刚刚归档了，不能再选定或创建预订，但仍然可以添加为旅行地点。',
@@ -170,46 +172,49 @@ function explain(code: string) {
     case 'not_archived':
       return t('该候选当前未归档。', 'This candidate is not archived.');
     case 'writing':
-      return t('正在加入行程，请稍候。', 'It is being added to the trip. Please wait a few seconds.');
+      return t('正在加入行程，请稍候。', 'It is being added to the trip. Wait a few seconds.');
     case 'stay_days':
       return t(
         '退房日须晚于入住日，且两天都在行程内。',
         'Check-out must be after check-in, and both days must be in the trip.',
       );
     case 'booking_times':
-      return t('这项预订的结束时间早于开始时间，请先修改候选的时间。', 'This booking would end before it starts. Change the times of the candidate first.');
+      return t('这项预订的结束时间早于开始时间，请先修改候选的时间。', 'This booking would end before it starts. Change the candidate\'s times first.');
     case 'option_used':
-      return t('其他人刚在此处填写了会被清除的内容，请重新打开后再保存。', 'Somebody just filled in something this would clear. Open it again before you save.');
+      return t(
+        '其他人刚在此处填写了会被清除的内容，请重新打开后再保存。',
+        'Someone else just filled in something that saving would clear. Open it again before you save.',
+      );
     case 'too_many_comparisons':
       return t(
         '对比的数量已达上限，已归档的和只对部分人可见的也计算在内。请先删除不需要的对比。',
-        'You have reached the limit of comparisons, counting archived ones and those only some people can see. ' +
-          'Delete one you no longer need.',
+        'You have reached the limit for comparisons. Archived ones and ones only some people can see count too. Delete any you no longer need.',
       );
     case 'too_many':
       return t('数量已达上限，归档的候选也计算在内。', 'You have reached the limit. Archived candidates count too.');
     case 'too_many_pictures':
-      return t(`每个候选最多 ${PICTURE.candidate} 张图片。`, `A candidate takes up to ${PICTURE.candidate} pictures.`);
+      return t('每个候选最多 {max} 张图片。', 'A candidate can have up to {max} pictures.', { max: PICTURE.candidate });
     case 'trip_full':
       return t(
         '这次旅行的图片空间已用完，只对部分人可见的对比也计算在内。请先删除不需要的图片。',
-        'This trip has used up its room for pictures, counting comparisons only some people can see. Remove some first.',
+        'This trip has no space left for pictures. Comparisons only some people can see count too. Delete pictures you no longer need.',
       );
     case 'full':
       return t(
-        `${manifest.name} 的存储空间已用完，请删除不需要的图片或对比。`,
-        `${manifest.name} has run out of storage. Delete pictures or comparisons you no longer need.`,
+        '{app} 的存储空间已用完，请删除不需要的图片或对比。',
+        '{app} has run out of storage. Delete pictures or comparisons you no longer need.',
+        { app: manifest.name },
       );
     case 'invalid':
-      return t('部分内容格式有误，请检查。', 'Something is not filled in correctly. Please check it.');
+      return t('部分内容格式有误，请检查。', 'Something is not filled in correctly. Check what you entered.');
     case 'search_quota':
-      return t('公共搜索的额度已用完，请稍后再试，或手动填写。', 'The shared search allowance is used up. Try again later, or fill it in by hand.');
+      return t('公共搜索的额度已用完，请稍后再试，或手动填写。', 'The shared search limit has been reached. Try again later, or fill it in by hand.');
     case 'search_failed':
-      return t('地点搜索没有响应，请重试，或手动填写。', 'The place search did not answer. Try again, or fill it in by hand.');
+      return t('地点搜索没有响应，请重试，或手动填写。', 'The place search did not respond. Try again, or fill it in by hand.');
     case 'busy':
-      return t('TREK 正忙，请稍后再试。', 'TREK is busy. Please try again shortly.');
+      return t('TREK 正忙，请稍后再试。', 'TREK is busy. Try again in a moment.');
     default:
-      return t('操作未完成，请重试。', 'That did not work. Please try again.');
+      return t('操作未完成，请重试。', 'The last action could not be completed. Try again.');
   }
 }
 

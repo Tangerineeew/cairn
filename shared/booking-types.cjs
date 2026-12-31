@@ -8,9 +8,11 @@
 //   top       what a score of 10 means
 //   example   a name for a comparison
 //   category  the place category TREK comes with that fits, by icon and name
-//   hours     that it has opening hours, with lunch and dinner apart if it serves `meals`, and what the time it is booked for is called
+//   hours     that it has opening hours, with lunch and dinner apart if it serves `meals`, and what the time it is booked for,
+//             its day and its hour are called
 //   criteria  what a new comparison starts from; `icon` is one of those in client/criterion-icons.ts
 //   pictures  what its pictures usually show; the types without any take whatever is typed
+// Words are in Chinese and in English. Any after that are what it was called before, which is still stored.
 const criterion = (zh, en, type, more = {}) => ({ label: [zh, en], type, ...more });
 const RATING = criterion('评分', 'Rating', 'rating', { better: 'high', icon: 'star' });
 // Not the address, which every candidate has a field for.
@@ -57,7 +59,7 @@ const BOOKING_TYPES = [
       criterion('服务及设施', 'Services and facilities', 'tags', {
         icon: 'bell',
         options: [
-          ['电梯', 'Lift'],
+          ['电梯', 'Elevator', 'Lift'],
           ['空调', 'Air conditioning'],
           ['浴缸', 'Bathtub'],
           ['洗衣', 'Laundry'],
@@ -109,9 +111,9 @@ const BOOKING_TYPES = [
     stay: false,
     asks: ['guests'],
     top: ['非常想吃', 'Really want to eat'],
-    example: ['最后一晚的晚餐', 'last dinner'],
+    example: ['最后一晚的晚餐', 'dinner on the last night'],
     category: ['🍽️', 'Restaurant'],
-    hours: { meals: true, booked: ['预约', 'Reservation'] },
+    hours: { meals: true, booked: ['预约', 'Reservation'], date: ['预约日期', 'Reservation date'], time: ['预约时间', 'Reservation time'] },
     pictures: [
       ['菜品', 'Dishes'],
       ['菜单', 'Menu'],
@@ -183,9 +185,9 @@ const BOOKING_TYPES = [
     stay: false,
     asks: ['date_to'],
     top: ['非常合适', 'A perfect fit'],
-    example: ['老城附近停车', 'near the old town'],
+    example: ['老城附近停车', 'parking near the old town'],
     category: ['🚌', 'Transport'],
-    hours: { meals: false, booked: ['停车', 'Parking'] },
+    hours: { meals: false, booked: ['停车', 'Parking'], date: ['停车日期', 'Parking date'], time: ['停车时间', 'Parking time'] },
     pictures: [],
     criteria: [
       TOTAL,
@@ -209,8 +211,8 @@ const BOOKING_TYPES = [
   },
 ];
 
-// Every criterion a comparison may have started from, today's first. The rest was offered until 2026-12-31 and is still stored, in the
-// language of whoever made the comparison. Goes once `SELECT DISTINCT label FROM criteria` finds none of it in any installation.
+// Every criterion a comparison may have started from, today's first. The rest was offered until 2026-12-31 and is still stored.
+// Goes once `SELECT DISTINCT label FROM criteria` finds none of it in any installation.
 const BUILT_IN = [
   ...BOOKING_TYPES.flatMap(({ criteria }) => criteria),
   criterion('营业时间', 'Opening hours', 'text', { icon: 'clock' }),
@@ -281,6 +283,7 @@ function pictureLabel(text) {
   const former = by(FORMER);
   return by(LABELS) ?? (former?.[2] ? LABELS.find(([, english]) => english === former[2]) : former);
 }
+const PICTURES = [...LABELS, ...FORMER.filter(([, , now]) => !now)];
 // The form a label is kept in and compared by.
 const keptLabel = (text) => pictureLabel(text)?.[1] ?? text.trim();
 
@@ -327,6 +330,7 @@ function momentsFit(candidate, comparison, day) {
 module.exports = {
   BOOKING_TYPES,
   BUILT_IN,
+  PICTURES,
   STAY_TIMES,
   BOOKING_TIMES,
   bookingType,

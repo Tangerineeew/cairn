@@ -6,7 +6,7 @@ import { Strip } from './strip';
 import { said, TypeIcon } from './booking-type';
 import { BOOKING_TYPES, bookingType, type BookingType } from '../shared/booking-types.cjs';
 import { memberName } from './derive';
-import { many, notedOn, t } from './i18n';
+import { clauses, notedOn, t, tFor } from './i18n';
 import type { Member, TripState } from './api';
 import type { ShelfState } from './use-shelf';
 
@@ -33,7 +33,7 @@ function Sift({ shelf, trip, phone }: { shelf: ShelfState; trip: TripState['trip
             <Tick
               key={type.id}
               icon={<TypeIcon type={type} />}
-              label={said(type.name)}
+              label={said(type.name, 'type')}
               checked={filter.types.includes(type.id)}
               onChange={(on) => change({ types: on ? [...filter.types, type.id] : filter.types.filter((id) => id !== type.id) })}
             />
@@ -64,7 +64,7 @@ function Sift({ shelf, trip, phone }: { shelf: ShelfState; trip: TripState['trip
       </Fields>
       <div className="under">
         <span className="sub" role="status">
-          {isOn(filter) && t(`符合的对比：${fits.length} 个`, `${many(fits.length, 'comparison')} found`)}
+          {isOn(filter) && t('符合的对比：{n} 个', '{n, plural, one {# comparison} other {# comparisons}} found', { n: fits.length })}
         </span>
         <button type="button" className="link" disabled={!isOn(filter)} onClick={() => narrow(NO_FILTER)}>
           {t('取消筛选', 'Clear filter')}
@@ -77,7 +77,7 @@ function Sift({ shelf, trip, phone }: { shelf: ShelfState; trip: TripState['trip
 function FilterButton({ shelf, trip, phone }: { shelf: ShelfState; trip: TripState['trip']; phone: boolean }) {
   const { from, toggle, ...opened } = useOpened<HTMLButtonElement>();
   const on = isOn(shelf.filter);
-  const label = on ? t(`筛选：${filterText(shelf.filter)}`, `Filter: ${filterText(shelf.filter)}`) : t('筛选对比', 'Filter comparisons');
+  const label = on ? t('筛选：{filter}', 'Filter: {filter}', { filter: filterText(shelf.filter) }) : t('筛选对比', 'Filter comparisons');
   return (
     <>
       <button
@@ -108,13 +108,13 @@ export function Finds({ shelf, trip, phone, onFind }: Seeks & { trip: TripState[
     <>
       <button type="button" className={phone ? 'seek' : 'round'} aria-label={find} {...(!phone && tip(find, '/'))} onClick={onFind}>
         <Icon name="search" />
-        {phone && t('搜索对比', 'Search')}
+        {phone && tFor('comparisons', '搜索对比', 'Search')}
       </button>
       <FilterButton {...{ shelf, trip, phone }} />
       {isOn(shelf.filter) && (
         <button type="button" className="tool" aria-label={t('取消筛选', 'Clear filter')} onClick={() => shelf.narrow(NO_FILTER)}>
           <Icon name="close" />
-          {t('取消筛选', 'Clear')}
+          {tFor('filter', '取消筛选', 'Clear')}
         </button>
       )}
     </>
@@ -125,14 +125,14 @@ export const NewMenu = ({ onNew }: { onNew: (type: BookingType) => void }) => (
   <Menu
     label={t('新建对比', 'New comparison')}
     icon="plus"
-    items={BOOKING_TYPES.map((type) => ({ label: said(type.name), icon: <TypeIcon type={type} />, run: () => onNew(type) }))}
+    items={BOOKING_TYPES.map((type) => ({ label: said(type.name, 'type'), icon: <TypeIcon type={type} />, run: () => onNew(type) }))}
   />
 );
 
 // Why there is none to see.
 export function nothing({ part, half }: ShelfState) {
   if (half.length) return t('没有符合筛选的对比', 'No comparison matches the filter');
-  return part === 'filed' ? t('还没有归档的对比', 'No comparisons are archived') : t('所有对比都已归档', 'All comparisons are archived');
+  return part === 'filed' ? t('还没有归档的对比', 'No archived comparisons') : t('所有对比都已归档', 'All comparisons are archived');
 }
 
 // The comparisons to switch to, and how to find, narrow down and add some. It is the same whether one is open or not.
@@ -150,7 +150,7 @@ export function Shelf({ shelf, state, onFind, onNew }: Seeks & { state: TripStat
       )}
       <Strip
         key={part}
-        label={away ? archive : t('切换对比', 'Comparisons')}
+        label={away ? archive : tFor('switch', '切换对比', 'Comparisons')}
         list={shown}
         at={lost ? null : at}
         empty={nothing(shelf)}
@@ -183,10 +183,10 @@ export function DeckButton({ shelf, state, onOpen }: { shelf: ShelfState; state:
   const name = one?.title ?? nothing(shelf);
   const count =
     part === 'filed'
-      ? t(`${shown.length} 个已归档的对比`, many(shown.length, 'archived comparison'))
-      : t(`${shown.length} 个对比`, many(shown.length, 'comparison'));
-  const sifted = narrowed && t(`筛选：${filterText(filter)}`, `Filter: ${filterText(filter)}`);
-  const label = [name, count, sifted].filter(Boolean).join(t('，', ', '));
+      ? t('{n} 个已归档的对比', '{n, plural, one {# archived comparison} other {# archived comparisons}}', { n: shown.length })
+      : t('{n} 个对比', '{n, plural, one {# comparison} other {# comparisons}}', { n: shown.length });
+  const sifted = narrowed && t('筛选：{filter}', 'Filter: {filter}', { filter: filterText(filter) });
+  const label = clauses([name, count, sifted]);
   return (
     <button type="button" className="deck-button" aria-haspopup="dialog" aria-label={label} onClick={onOpen}>
       {one && <TypeIcon type={bookingType(one.type)} />}
@@ -201,7 +201,9 @@ const optionOf = ({ id, title, type, hit, who, filed_at: gone, ...dates }: Found
   text: title,
   icon: <TypeIcon type={bookingType(type)} />,
   also: datesOf(dates) ?? undefined,
-  under: [hit && t(`候选：${hit}`, `Candidate: ${hit}`), who && t(`出行人：${who}`, `Travelers: ${who}`)].filter(Boolean).join(' · '),
+  under: [hit && t('候选：{name}', 'Candidate: {name}', { name: hit }), who && t('出行人：{who}', 'Travelers: {who}', { who })]
+    .filter(Boolean)
+    .join(' · '),
   head: gone ? t('已归档', 'Archived') : head,
 });
 // Goes through all comparisons, whatever the filter hides.
@@ -238,7 +240,9 @@ export function FiledNote({ state, shelf, onRestore }: { state: TripState; shelf
   const who = memberName(state.members, by);
   return (
     <p className="taken" role="status">
-      <span className="grow">{t(`这个对比已归档（${who}，${notedOn(at)}）`, `This comparison is archived (${who}, ${notedOn(at)})`)}</span>
+      <span className="grow">
+        {t('这个对比已归档（{who}，{date}）', 'This comparison is archived ({who}, {date})', { who, date: notedOn(at) })}
+      </span>
       {state.can_edit && (
         <button type="button" className="tool file" onClick={onRestore}>
           <Icon name="restore" />

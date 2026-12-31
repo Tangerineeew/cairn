@@ -4,7 +4,7 @@ import { Drawer } from './drawer';
 import { readClip } from './bookmark';
 import { BookmarkHelp } from './bookmark-help';
 import { readShared, type Shared, type Unread } from './shared-place';
-import { t } from './i18n';
+import { list, t } from './i18n';
 import manifest from '../trek-plugin.json';
 import type { ReadResult } from './api';
 
@@ -20,8 +20,8 @@ export type Reading = {
 
 const why = (unread: Unread) =>
   unread === 'several'
-    ? t('这段文字里有多个链接，请一次只粘贴一个地点', 'There are several links in this text, so please paste one place at a time')
-    : t('没有从这段文字中认出地点，请粘贴分享链接', 'No place was recognised in this text, so please paste a shared link');
+    ? t('这段文字里有多个链接，请一次只粘贴一个地点', 'There are several links in this text. Paste one place at a time')
+    : t('没有从这段文字中认出地点，请粘贴分享链接', 'No place was found in this text. Paste a shared link instead');
 
 // Fills in the form from a web page or from what a map shares. It is there for whoever has a link, and closed until then.
 export function LinkReader({
@@ -62,7 +62,7 @@ export function LinkReader({
         {chip}
         <span>
           {[
-            found.filled.length > 0 && t(`填入了${found.filled.join('、')}。`, `Filled in: ${found.filled.join(', ')}.`),
+            found.filled.length > 0 && t('填入了{names}。', 'Filled in: {names}.', { names: list(found.filled) }),
             ...found.notes,
             ...found.offers.map(({ text }) => text),
           ]
@@ -110,7 +110,11 @@ export function LinkReader({
             {t('解析', 'Read')}
           </button>
         </div>
-        <p className="sub">{t(`粘贴地图分享链接，${manifest.name} 会尝试解析并自动填写名称和坐标。`, `Paste a link shared from a map, and ${manifest.name} will try to read it and fill in the name and coordinates.`)}</p>
+        <p className="sub">{t(
+          '粘贴地图分享链接，{app} 会尝试解析并自动填写名称和坐标。',
+          'Paste a link shared from a map, and {app} will try to read it and fill in the name and coordinates.',
+          { app: manifest.name },
+        )}</p>
         {/* The bar above it is what reads this out. */}
         <div className="outcome">
           {busy && <span className="sub">{t('正在读取…', 'Reading…')}</span>}

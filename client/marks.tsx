@@ -3,7 +3,7 @@ import { STARS } from '../shared/values.cjs';
 import { TYPE_ICONS } from './criterion-icons';
 import { Dots, Glyph } from './ui';
 import { Site } from './source';
-import { count, many, t } from './i18n';
+import { count, t } from './i18n';
 import type { RatingValue } from './api';
 
 const Row = ({ lit }: { lit: number }) =>
@@ -12,7 +12,9 @@ const Row = ({ lit }: { lit: number }) =>
       <Glyph path={TYPE_ICONS.rating} />
     </i>
   ));
-const said = (stars: number) => (stars ? t(`${stars} 星，共 ${STARS} 星`, `${stars} out of ${STARS} stars`) : t('未填写', 'Not filled in'));
+export const reviewsText = (n: number) => t('{n} 条', '{n, plural, one {# review} other {# reviews}}', { n });
+const said = (stars: number) =>
+  stars ? t('{n} 星，共 {max} 星', '{n} out of {max} stars', { n: stars, max: STARS }) : t('未填写', 'Not filled in');
 
 export const Stars = ({ value }: { value: number }) => (
   <span className="stars" role="img" aria-label={said(value)}>
@@ -97,19 +99,24 @@ export function RatingRing({ value, small, best }: { value: RatingValue; small?:
   const { score, max, count: reviews, source } = value;
   const [won, full] = [count(score, 2), count(max, 2)];
   const about = [
-    small ? t(`满分 ${full}`, `out of ${full}`) : '',
-    reviews ? t(`${count(reviews)} 条`, many(reviews, 'review')) : '',
+    small ? t('满分 {max}', 'out of {max}', { max: full }) : '',
+    reviews ? reviewsText(reviews) : '',
     source && <Site name={source} />,
   ].filter(Boolean);
   return (
     <span className="rating" data-small={small || undefined}>
-      <span className="ring" role="img" aria-label={t(`${won} 分，满分 ${full}`, `${won} out of ${full}`)} data-tone={toneOf(value)}>
+      <span
+        className="ring"
+        role="img"
+        aria-label={t('{score} 分，满分 {max}', '{score} out of {max}', { score: won, max: full })}
+        data-tone={toneOf(value)}
+      >
         <svg viewBox="0 0 40 40" aria-hidden="true">
           <circle cx="20" cy="20" r="18" />
           {score > 0 && <circle cx="20" cy="20" r="18" pathLength="100" strokeDasharray={`${(score / max) * 100} 100`} />}
         </svg>
         <b data-long={won.length > 3 || undefined}>{won}</b>
-        {!small && <small>/{full}</small>}
+        {!small && <small dir="ltr">/{full}</small>}
       </span>
       {(about.length > 0 || best) && (
         <span className="about">{about.length > 0 ? <Dots text={about} last={best && <> {best}</>} /> : best}</span>

@@ -1,8 +1,8 @@
 import { useContext, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { composing, Hanging, Icon, Input, Listed, matching, Phone, Presence, Sheet, useListing } from './ui';
-import { offered, platformNamed, searchable, sourceKey } from './platforms';
-import { t } from './i18n';
+import { offered, platformNamed, searchable, sourceKey, sourceName } from './platforms';
+import { t, tFor } from './i18n';
 import { LENGTHS } from '../shared/values.cjs';
 
 // Bundled with the client, one file for each platform of the table that has a logo.
@@ -16,11 +16,11 @@ function Logo({ source, room }: { source: string; room?: boolean }) {
   return room ? <i className="logo" /> : null;
 }
 
-// Where something comes from, as it was written, with the logo of a platform that is known.
+// Where something comes from, with the logo of a platform that is known.
 export const Site = ({ name }: { name: string }) => (
   <span className="site">
     <Logo source={name} />
-    <span>{name}</span>
+    <span>{sourceName(name)}</span>
   </span>
 );
 
@@ -35,6 +35,8 @@ export function SourceInput({ label, sources, value, onChange }: SourceProps) {
   const [open, setOpen] = useState(false);
   // What is searched for. What stands in the field when it is opened is an answer, not a search.
   const [wanted, setWanted] = useState('');
+  // What was typed here stays as it is, also when it is the name of a platform in another language.
+  const [typed, setTyped] = useState('');
   const box = useRef<HTMLSpanElement>(null);
   const drawn = <T extends { id: string }>(options: T[]) =>
     options.map((option) => ({ ...option, icon: <Logo source={option.id} room /> }));
@@ -76,7 +78,11 @@ export function SourceInput({ label, sources, value, onChange }: SourceProps) {
                   label={label}
                   options={[...likely, ...(value ? [{ id: '', text: t('不填写来源', 'No source'), icon: <Logo source="" room /> }] : [])]}
                   among={all}
-                  own={(typed) => ({ id: typed, text: t(`使用“${typed}”`, `Use “${typed}”`), icon: <Icon name="plus" /> })}
+                  own={(typed) => ({
+                    id: typed,
+                    text: tFor('site', '使用“{text}”', 'Use “{text}”', { text: typed }),
+                    icon: <Icon name="plus" />,
+                  })}
                   max={LENGTHS.source}
                   value={chosen ?? value}
                   onPick={pick}
@@ -101,8 +107,9 @@ export function SourceInput({ label, sources, value, onChange }: SourceProps) {
         aria-autocomplete="list"
         {...(shown && drives)}
         placeholder={t('选择或输入', 'Choose or type')}
-        value={value}
+        value={value === typed ? value : sourceName(value)}
         onChange={(text) => {
+          setTyped(text);
           setAt(-1);
           setOpen(true);
           setWanted(text);

@@ -70,7 +70,7 @@ export function PlaceField({
       return say(t('已填入坐标', 'Coordinates filled in'));
     }
     if (isLink(text))
-      return say(t('此处按名称或地址搜索，链接请用“从链接解析”。', 'This looks for a name or an address. For a link, use “Fill in from a link”.'));
+      return say(t('此处按名称或地址搜索，链接请用“从链接解析”。', 'Search here by name or address. For a link, use “Fill in from a link”.'));
     const mine = ++turn.current;
     setBusy(true);
     try {
@@ -78,8 +78,9 @@ export function PlaceField({
       const { places, naver } = await post<{ places: FoundPlace[]; naver: boolean }>('search', trip, asked);
       if (mine !== turn.current) return;
       const none = t(
-        `未找到“${text}”。可以换用当地语言的名称，或在下方手动填写纬度和经度。`,
-        `Nothing found for “${text}”. Try its local name, or enter latitude and longitude below.`,
+        '未找到“{text}”。可以换用当地语言的名称，或在下方手动填写纬度和经度。',
+        'Nothing found for “{text}”. Try its local name, or enter latitude and longitude below.',
+        { text },
       );
       say(places.length ? '' : none, places, naver ? text : undefined);
     } catch (error) {
@@ -91,7 +92,7 @@ export function PlaceField({
   function pick(place: FoundPlace) {
     const kept = onPick(place);
     setQuery('');
-    const note = t(`已填入“${place.name}”的位置`, `Filled in where “${place.name}” is`);
+    const note = t('已填入“{name}”的位置', 'Filled in the location of “{name}”', { name: place.name });
     const credit = place.source === 'trek' ? '' : ` · ${CREDITS[place.source]}`;
     setFound({ note: note + credit, places: [], kept });
     button.current!.focus();
@@ -126,7 +127,7 @@ export function PlaceField({
           enterKeyHint="search"
           autoComplete="off"
           aria-label={t('搜索地点', 'Search places')}
-          placeholder={t('搜索名称或地址', 'Search a name or an address')}
+          placeholder={t('搜索名称或地址', 'Search by name or address')}
           maxLength={LENGTHS.query}
           value={query}
           onChange={setQuery}
@@ -154,12 +155,12 @@ export function PlaceField({
         {busy ? <span className="sub">{t('正在搜索…', 'Searching…')}</span> : found?.note && <span className="sub">{found.note}</span>}
         {waiting && (
           <span className="sub">
-            {t('还缺坐标。请搜索，再从结果中选择。', 'Coordinates are missing. Search, then choose from what is found.')}
+            {t('还缺坐标。请搜索，再从结果中选择。', 'Coordinates are missing. Search, then choose a result.')}
           </span>
         )}
         {waiting && (
           <button type="button" className="link" onClick={() => void search()}>
-            {t(`搜索“${query}”`, `Search for “${query}”`)}
+            {t('搜索“{text}”', 'Search for “{text}”', { text: query })}
           </button>
         )}
         {(Object.entries(found?.kept ?? {}) as [keyof Kept, string][]).map(([part, text]) => (
@@ -180,7 +181,7 @@ export function PlaceField({
                 setFound({ ...found!, kept });
               }}
             >
-              {t(`改用“${text}”`, `Use “${text}”`)}
+              {t('改用“{text}”', 'Use “{text}”', { text })}
             </button>
           </Fragment>
         ))}
@@ -208,7 +209,7 @@ export function PlaceField({
       {!busy && found?.naver && (
         <div className="outcome">
           <button type="button" className="link" onClick={() => window.trek.openExternal(inNaver(found.naver!))}>
-            {t('在 NAVER 地图中查找', 'Look in NAVER Map')}
+            {t('在 NAVER 地图中查找', 'Look it up in NAVER Map')}
             <Icon name="open" />
           </button>
         </div>
@@ -220,7 +221,7 @@ export function PlaceField({
           unplaced && !waiting
             ? t(
                 '尚无坐标，加入行程后不会显示在地图上。可以搜索后选择，或填写纬度和经度。',
-                'No coordinates yet, so the place would not show on the map. Pick it from the search, or enter latitude and longitude.',
+                'No coordinates yet, so the place will not show on the map. Search and choose a result, or enter latitude and longitude.',
               )
             : undefined
         }

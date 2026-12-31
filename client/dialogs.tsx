@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Dates, Dialog, Field, Icon, outside, Section, Stepper, useTask } from './ui';
 import { changesOf, CriteriaField, problemsOf, rowsOf, withTyped } from './criteria-field';
-import { asNumber, t } from './i18n';
+import { asNumber, list, sentences, t, tFor } from './i18n';
 import { post, type Comparison, type ComparisonFields, type TripState } from './api';
 import { LENGTHS, whole } from '../shared/values.cjs';
 import { bookingType, datesFit, type BookingType } from '../shared/booking-types.cjs';
@@ -64,13 +64,13 @@ export function ComparisonDialog({
     if (asks('date_to') && to !== (comparison?.date_to ?? '')) Object.assign(found, outside('to', to, state.trip));
     if (asks('date_to') && !datesFit(type, from, to))
       found.to = type.stay
-        ? t('退房日须晚于入住日', 'Must be after check-in')
-        : t('不能早于开始日期', 'Cannot be before the start');
+        ? t('退房日须晚于入住日', 'Check-out must be after check-in')
+        : t('不能早于开始日期', 'Cannot be before the start date');
     for (const [name, value] of Object.entries({ guests, rooms }))
-      if (value.trim() && whole(asNumber(value), 1, 99) === undefined) found[name] = t('请填写 1 到 99', 'From 1 to 99');
+      if (value.trim() && whole(asNumber(value), 1, 99) === undefined) found[name] = t('请填写 1 到 99', 'Enter a number from 1 to 99');
     if (moved && people.every(({ guest }) => guest))
       found.travelers = people.length
-        ? t('访客看不到对比，请至少再选择一位成员', 'Guests cannot see comparisons. Choose at least one member too')
+        ? t('访客看不到对比，请至少再选择一位成员', 'Guests cannot see comparisons. Choose at least one member as well')
         : t('请至少选择一位出行人', 'Choose at least one traveler');
     const bad = problemsOf(rows);
     setProblems(found);
@@ -86,7 +86,7 @@ export function ComparisonDialog({
         (await window.trek.confirm({
           message: t(
             '移除后你就看不到这个对比了，需要其他出行人再把你加回来。',
-            'You will no longer see this comparison, and another traveler would have to add you back.',
+            'You will no longer see this comparison unless another traveler adds you back.',
           ),
           confirmLabel: t('移除自己并保存', 'Remove myself and save'),
           cancelLabel: t('取消', 'Cancel'),
@@ -118,8 +118,9 @@ export function ComparisonDialog({
     run(async () => {
       const sure = await window.trek.confirm({
         message: t(
-          `删除“${comparison!.title}”及其全部候选和分数？此操作无法恢复。已加入行程的内容不受影响。`,
-          `Delete “${comparison!.title}” with all its candidates and scores? This cannot be undone. Anything already in the trip stays.`,
+          '删除“{title}”及其全部候选和分数？此操作无法恢复。已加入行程的内容不受影响。',
+          'Delete “{title}” with all its candidates and scores? This cannot be undone. Anything already in the trip stays.',
+          { title: comparison!.title },
         ),
         confirmLabel: t('删除', 'Delete'),
         cancelLabel: t('取消', 'Cancel'),
@@ -158,13 +159,13 @@ export function ComparisonDialog({
       wide
       at={at}
       does={comparison ? t('编辑对比', 'Edit comparison') : t('新建对比', 'New comparison')}
-      about={comparison ? state.trip.title : said(type.name)}
+      about={comparison ? state.trip.title : said(type.name, 'type')}
       tile={<TypeMenu type={type} onChange={setType} />}
       tint={type.color}
       name={{
         value: title,
         onChange: setTitle,
-        placeholder: t(`例如：${said(type.example)}`, `For example: ${said(type.example)}`),
+        placeholder: t('例如：{example}', 'For example: {example}', { example: said(type.example, 'example') }),
         max: LENGTHS.title,
         error: problems.title,
         first: true,
@@ -180,9 +181,14 @@ export function ComparisonDialog({
         <>
           {comparison && type.id !== comparison.type && (
             <p className="warnings" role="status">
-              {t(`改为“${said(type.name)}”后，比较项和候选内容都会保留。`, `As “${said(type.name)}”, the criteria and what was filled in stay. `)}
-              {dropped.length > 0 &&
-                t(`保存时会清除对比的${dropped.join('、')}。`, `Saving clears ${dropped.join(', ')} of the comparison.`)}
+              {sentences([
+                t(
+                  '改为“{type}”后，比较项和候选内容都会保留。',
+                  'If you change the type to “{type}”, the criteria and everything filled in are kept.',
+                  { type: said(type.name, 'type') },
+                ),
+                dropped.length > 0 && t('保存时会清除对比的{names}。', 'Saving will clear {names} of the comparison.', { names: list(dropped) }),
+              ])}
             </p>
           )}
           <Section
@@ -212,8 +218,9 @@ export function ComparisonDialog({
             {scored.length > 0 && (
               <p className="sub" role="status">
                 {t(
-                  `${namesOf(scored)} 的分数和理由会保留，但不再计入和显示，加回来就会恢复。`,
-                  `The scores and reasons of ${namesOf(scored)} are kept, but do not count or show until they are added back.`,
+                  '{names} 的分数和理由会保留，但不再计入和显示，加回来就会恢复。',
+                  'The scores and reasons of {names} are kept, but will not count or be shown until they are added back.',
+                  { names: namesOf(scored) },
                 )}
               </p>
             )}
@@ -229,14 +236,14 @@ export function ComparisonDialog({
             />
           )}
           {onFile && (
-            <Section icon="shelve" title={t('归档', 'Archive')}>
+            <Section icon="shelve" title={tFor('section', '归档', 'Archive')}>
               <div className="row filing">
                 <p className="sub">
                   {live!.filed_at
-                    ? t('这个对比已归档，恢复后会重新出现在切换栏。', 'This comparison is archived. Restored, it is back among the others.')
+                    ? t('这个对比已归档，恢复后会重新出现在切换栏。', 'This comparison is archived. Restore it to see it with the others again.')
                     : t(
                         '从切换栏收起整个对比。候选、分数和图片都会保留，可以随时恢复。',
-                        'Puts the whole comparison away. Its candidates, scores and pictures stay, and it can be restored at any time.',
+                        'Puts the whole comparison away. Its candidates, scores and pictures are kept, and it can be restored at any time.',
                       )}
                 </p>
                 <button

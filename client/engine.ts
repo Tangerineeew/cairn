@@ -303,9 +303,10 @@ export class Engine {
     // Height is what there is least of, so the sides are kept free rather than the bottom wherever that leaves the cards wide enough.
     const beside = !phone && count * LONG <= w - 2 * BASKET ? BASKET : 16;
     const room = w - 2 * beside;
-    const each = Math.max(LONG, Math.min(room / count, 348 + wide * 70));
+    // In whole pixels, as the cards are: what is written on them would be made to fit any difference, and stand higher or lower on some.
+    const each = Math.max(LONG, Math.floor(Math.min(room / count, 348 + wide * 70)));
     const width = count * each;
-    return { gap, width, left: Math.max((w - width) / 2, (w - room) / 2), each, w: each - gap };
+    return { gap, width, left: Math.max(Math.round((w - width) / 2), beside), each, w: each - gap };
   }
   // What the long cards keep free below them.
   private get under() {

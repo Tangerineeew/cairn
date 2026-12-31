@@ -1,7 +1,7 @@
 import { Fragment, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Dots, Foot, Glyph, Icon, Phone, Time, tip } from './ui';
 import { timesText } from './booking-type';
-import { dayName, t } from './i18n';
+import { clauses, dayName, labelled, list, statements, t, timeRange } from './i18n';
 import { CRITERION_ICONS } from './criterion-icons';
 import { ALL_DAY, clashOf, DAYS, isAllDay, isBlank, isSplit, joined, MEALS, parted, runsOf } from '../shared/hours.cjs';
 import type { Meal, OpenDay, Span, Week } from '../shared/hours.cjs';
@@ -14,7 +14,7 @@ const closed = () => t('休息', 'Closed');
 const allDay = () => t('24 小时营业', 'Open 24 hours');
 const mealName = (meal: Meal) => (meal === 'lunch' ? t('午餐', 'Lunch') : t('晚餐', 'Dinner'));
 
-const spanText = ({ open, close }: Span) => (open || close ? `${open ?? '…'} – ${close ?? '…'}` : '–');
+const spanText = ({ open, close }: Span) => (open || close ? timeRange([open ?? '…', close ?? '…']) : '–');
 function dayTexts(day: OpenDay) {
   if (day.closed) return [closed()];
   if (isAllDay(day)) return [allDay()];
@@ -23,15 +23,18 @@ function dayTexts(day: OpenDay) {
 function daysText(from: number, to: number) {
   if (to - from === DAYS - 1) return t('每天', 'Every day');
   if (from === to) return dayName(from);
-  return dayName(from) + (to - from > 1 ? t('至', '–') : t('、', ', ')) + dayName(to);
+  const [first, last] = [from, to].map((day) => dayName(day));
+  return to - from > 1 ? t('{from}至{to}', '{from}–{to}', { from: first, to: last }) : list([first, last]);
 }
 const linesOf = (week: Week) => runsOf(week).map(({ from, to, day }) => ({ days: daysText(from, to), hours: dayTexts(day), day }));
 
 // All of it in one line, for the notes in the trip.
 export const hoursText = (week: Week) =>
-  linesOf(week)
-    .map(({ days, hours, day }) => days + (day.closed ? t('', ' ') : ' ') + hours.join(t('，', ', ')))
-    .join(t('；', '; '));
+  statements(
+    linesOf(week).map(({ days, hours, day }) =>
+      day.closed ? t('{days}休息', '{days} Closed', { days }) : `${days} ${clauses(hours)}`,
+    ),
+  );
 
 const Hours = ({ week }: { week: Week }) => (
   <span className="hours">
@@ -101,9 +104,9 @@ function divided(entry: Entry): Entry {
 // By day and part, as `0.dinner.open`.
 export function hoursProblems(entries: Entries) {
   const texts = {
-    'lunch.close': t('午餐须在晚餐前结束', 'Lunch ends before dinner'),
-    'dinner.open': t('晚餐须在午餐结束后开始', 'Dinner starts after lunch'),
-    'dinner.close': t('晚餐须在次日午餐前结束', 'Dinner ends before the next lunch'),
+    'lunch.close': t('午餐须在晚餐前结束', 'Lunch must end before dinner starts'),
+    'dinner.open': t('晚餐须在午餐结束后开始', 'Dinner must start after lunch ends'),
+    'dinner.close': t('晚餐须在次日午餐前结束', 'Dinner must end before lunch the next day'),
   };
   return Object.fromEntries(
     (weekOf(entries) ?? []).flatMap((day, index) => {
@@ -149,7 +152,7 @@ export function HoursField({
   const set = (at: number, change: Partial<Entry>) =>
     onChange(entries.map((entry, index) => (index === at ? { ...entry, ...change } : entry)));
   const splits = meals || entries.some(({ split }) => split);
-  const copies = t(`将${dayName(0, 'long')}的时间用于每一天`, `Use ${dayName(0, 'long')}'s hours for every day`);
+  const copies = t('将星期一的时间用于每一天', 'Use Monday\'s hours for every day');
   const removes = t('移除营业时间', 'Remove opening hours');
   return (
     <div ref={box} className="week-of" role="group" aria-label={hoursLabel()}>
@@ -176,7 +179,7 @@ export function HoursField({
               type="button"
               role="switch"
               aria-checked={on}
-              aria-label={name + t('：', ': ') + label}
+              aria-label={labelled(name, label)}
               {...tip(label)}
               onClick={() => set(index, change)}
             >
@@ -209,7 +212,7 @@ export function HoursField({
                   ))}
               </div>
               <div className="switches">
-                {splits && toggle(is('open') && entry.split, t('分午餐和晚餐', 'Lunch and dinner apart'), t('午晚', 'L/D'), divided(entry))}
+                {splits && toggle(is('open') && entry.split, t('分午餐和晚餐', 'Separate lunch and dinner'), t('午晚', 'L/D'), divided(entry))}
                 {toggle(is('allDay'), allDay(), '24h', { state: is('allDay') ? 'open' : 'allDay' })}
                 {toggle(is('closed'), closed(), <Glyph path={CRITERION_ICONS.door} />, { state: is('closed') ? 'open' : 'closed' })}
               </div>
@@ -218,7 +221,12 @@ export function HoursField({
         })}
       </div>
       {splits && (
-        <p className="sub">{t('有午休时，按“午晚”分开填写。留空的一餐表示不营业。', 'With a break in between, press “L/D”. A meal left empty is not served.')}</p>
+        <p className="sub">
+          {t(
+            '有午休时，按“午晚”分开填写。留空的一餐表示不营业。',
+            'If it closes between lunch and dinner, press “L/D”. A meal left empty counts as closed.',
+          )}
+        </p>
       )}
     </div>
   );

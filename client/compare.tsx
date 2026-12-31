@@ -6,7 +6,8 @@ import { Cover, Photo, placeIn, Tag, type Look } from './gallery';
 import { judge, leader, valueIn } from './derive';
 import { Icon, Mend, Phone, pressed, tip } from './ui';
 import { Contact, contacts } from './contact';
-import { t } from './i18n';
+import { Notes } from './notes';
+import { labelled, t } from './i18n';
 import { criterionName, CriterionIcon, timesLabel } from './booking-type';
 import { timesOf } from './hours';
 import { bookingType } from '../shared/booking-types.cjs';
@@ -37,7 +38,7 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
     // What pressing the cell of a candidate changes: the same as in its details.
     mends: (candidate: Candidate, part: string, label: string, filled: boolean) => {
       const edit = canEdit && filled ? () => onEdit(candidate, part) : undefined;
-      return { edit, pencil: edit && <Mend label={`${candidate.name}${t('：', ': ')}${label}`} run={edit} /> };
+      return { edit, pencil: edit && <Mend label={labelled(candidate.name, label)} run={edit} /> };
     },
     // What a candidate has besides its criteria, for the ones that somebody filled in.
     texts: [
@@ -49,13 +50,13 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
       },
       ...contacts().map(({ part, icon, label, of }) => ({
         ...{ key: part, icon, label },
-        of: (candidate: Candidate) => of(candidate) && <Contact label={label} text={of(candidate)!} />,
+        of: (candidate: Candidate) => of(candidate) && <Contact part={part} text={of(candidate)!} />,
       })),
       {
         key: 'notes',
         icon: <Icon name="note" />,
         label: t('备注', 'Notes'),
-        of: (candidate: Candidate) => candidate.notes,
+        of: (candidate: Candidate) => candidate.notes && <Notes text={candidate.notes} />,
       },
     ]
       .filter(({ of }) => shown.some(of))
@@ -64,7 +65,7 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
     criteria: criteria.filter((criterion) => !folded || !blank.includes(criterion)),
     more: folded && (
       <button type="button" className="link" onClick={() => setAll(true)}>
-        {t(`另有 ${blank.length} 项未填写，展开`, `Show ${blank.length} more, not filled in yet`)}
+        {t('另有 {n} 项未填写，展开', 'Show {n} more that are not filled in', { n: blank.length })}
       </button>
     ),
     cell(criterion: Criterion, part?: 'terms') {
@@ -189,7 +190,7 @@ export const CompareTable = memo(function CompareTable({ shown, props }: { shown
         { kind: 'dock' },
       )}
       {members.length > 1 &&
-        row('others', t('其他人的分数和理由', 'Scores and reasons of the others'), (candidate) => (
+        row('others', t('其他人的分数和理由', 'Other people\'s scores and reasons'), (candidate) => (
           <Others candidate={candidate} props={props} />
         ))}
     </div>
@@ -268,7 +269,7 @@ export function CompareRows({
                 key={candidate.id}
                 type="button"
                 disabled={!candidate.pictures.length || lookOf(candidate) === ''}
-                aria-label={t(`放大 ${candidate.name} 的图片`, `Enlarge the picture of ${candidate.name}`)}
+                aria-label={t('放大 {name} 的图片', 'Enlarge the picture of {name}', { name: candidate.name })}
                 onClick={() => act.zoom(candidate.id)}
               >
                 <Photo {...{ trip, candidate }} look={lookOf(candidate)} turns sharp={false}>

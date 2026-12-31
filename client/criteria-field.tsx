@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Adding, composing, Foot, Icon, Input, Required, Section, Segmented, Select, tip } from './ui';
-import { criterionName, CriterionIcon, optionName, said, startingCriteria } from './booking-type';
+import { criterionName, CriterionIcon, keptCriterion, keptOption, optionName, said, startingCriteria } from './booking-type';
 import { Another, entered, split, thereAlready, tint, tooLong, tooMany } from './tags';
 import { LayoutField } from './layout-field';
 import { useSorting } from './sorting';
 import { placed, removed } from './lines';
-import { plain, t } from './i18n';
+import { list, plain, quotedList, statements, t, tFor, typedList } from './i18n';
 import { carried, LENGTHS, OPTIONS, RANKED, SELECTABLE } from '../shared/values.cjs';
 import { AUTO, isShared } from '../shared/lines.cjs';
 import type { BookingType } from '../shared/booking-types.cjs';
@@ -26,13 +26,13 @@ const typeNames = (): [CriterionType, string][] => [
   ['tags', t('标签', 'Tags')],
   ['date', t('日期', 'Date')],
   ['money', t('金额', 'Amount')],
-  ['rating', t('分数', 'Score')],
+  ['rating', tFor('kind of criterion', '分数', 'Score')],
   ['link', t('链接', 'Link')],
 ];
 const betterNames = (type: CriterionType): ['' | 'low' | 'high', string][] => [
-  ['', t('不标出最佳', 'Not marked')],
-  ['low', type === 'date' ? t('越早越好', 'Early is best') : t('越低越好', 'Low is best')],
-  ['high', type === 'date' ? t('越晚越好', 'Late is best') : t('越高越好', 'High is best')],
+  ['', t('不标出最佳', 'Do not mark the best')],
+  ['low', type === 'date' ? t('越早越好', 'Earlier is better') : t('越低越好', 'Lower is better')],
+  ['high', type === 'date' ? t('越晚越好', 'Later is better') : t('越高越好', 'Higher is better')],
 ];
 
 let made = 0;
@@ -52,12 +52,14 @@ export const rowsOf = (criteria: Criterion[]) => criteria.map(rowOf);
 
 // The criteria of this type that are not in the list, as they would be added.
 const unused = (type: BookingType, rows: Row[]) =>
-  startingCriteria(type).filter(({ label }) => !rows.some((row) => plain(row.label) === plain(label)));
+  startingCriteria(type)
+    .map((one) => ({ ...one, label: criterionName(one), options: one.options.map((option) => optionName(one, option)) }))
+    .filter(({ label }) => !rows.some((row) => plain(row.label) === plain(label)));
 const isTaken = (rows: Row[], text: string) => rows.some(({ label }) => plain(label) === plain(text));
 // With what is typed as another one: a criterion this type usually has, or a text.
 export function withTyped(rows: Row[], typed: string, type: BookingType) {
-  const offered = type.criteria.find(({ label }) => label.some((word) => plain(word) === plain(typed)));
-  const label = offered ? said(offered.label) : typed.trim();
+  const offered = type.criteria.find(({ label }) => [...label, said(label, 'criterion')].some((word) => plain(word) === plain(typed)));
+  const label = offered ? said(offered.label, 'criterion') : typed.trim();
   if (!label || isTaken(rows, label)) return rows;
   const known = unused(type, rows).find((one) => plain(one.label) === plain(label));
   return [...rows, newRow(known ?? { label, type: 'text', options: [], better: null, basis: null, unit: null, line: AUTO })];
@@ -68,16 +70,19 @@ function outcome(row: Row, criteria: Criterion[], candidates: Candidate[]) {
   const { key: _, id, options, ...rest } = row;
   const saved = criteria.find((one) => one.id === id);
   const colors = options.map(({ colour }) => colour);
-  const draft = { ...rest, label: rest.label.trim(), options: options.map(({ text }) => text), colors };
+  // As it stands in the form, and what of it came with Cairn as that is stored.
+  const seen = { ...rest, label: rest.label.trim(), options: options.map(({ text }) => text) };
+  const draft = { ...seen, label: keptCriterion(seen), options: seen.options.map((text) => keptOption(seen, text)), colors };
   if (!saved) return { fields: draft, renamed: [], lost: [] };
   const first = rowOf(saved);
   // A built-in word nobody touched stays in the language it was stored in.
-  if (row.label === first.label) draft.label = saved.label;
-  const kept = ({ was, text }: Tag) => (was && text === optionName(saved, was) ? was : text);
-  draft.options = options.map(kept);
+  if (row.label === first.label && row.type === saved.type) draft.label = saved.label;
+  draft.options = options.map(({ was, text }) => (was && text === optionName(saved, was) ? was : keptOption(seen, text)));
+  // Under another name or among others it may be no built-in word any more, and then it is what it was read as.
+  draft.options = draft.options.map((option, at) => (optionName(draft, option) === seen.options[at] ? option : seen.options[at]));
   // As a text, an option keeps the word it was read as.
   const now = SELECTABLE.includes(row.type)
-    ? options.map((tag) => [tag.was, kept(tag)])
+    ? options.map(({ was }, at) => [was, draft.options[at]])
     : first.options.map(({ was, text }) => [was, text]);
   const renamed = now.filter(([was, text]) => was && was !== text) as [string, string][];
   const names = new Map<unknown, string>(renamed);
@@ -155,8 +160,8 @@ function Options({
         notes.add(next.length >= OPTIONS.max ? tooMany() : tooLong());
       } else next.push(back ?? { key: newKey(), text, colour: next.length % OPTIONS.colours });
     }
-    setDraft(left.join(t('，', ', ')));
-    setNote([...notes].join(t('；', '; ')));
+    setDraft(typedList(left));
+    setNote(statements([...notes]));
     if (next.length > tags.length) onChange(next);
   }
   function rename() {
@@ -198,7 +203,7 @@ function Options({
             {editing?.key === key ? (
               <input
                 autoFocus
-                aria-label={t(`“${text}”改名为`, `Rename “${text}”`)}
+                aria-label={t('“{text}”改名为', 'Rename “{text}”', { text })}
                 maxLength={LENGTHS.option}
                 size={Math.max(4, editing.text.length)}
                 value={editing.text}
@@ -221,8 +226,8 @@ function Options({
                 <button
                   type="button"
                   className="word"
-                  aria-label={t(`选项“${text}”`, `Option “${text}”`)}
-                  {...tip(t('点按改名，拖动排序', 'Press to rename, drag to sort'), 'ArrowLeft ArrowRight')}
+                  aria-label={t('选项“{text}”', 'Option “{text}”', { text })}
+                  {...tip(t('点击改名，拖动排序', 'Press to rename, drag to sort'), 'ArrowLeft ArrowRight')}
                   onClick={() => setEditing({ key, text })}
                   onKeyDown={(event) => keys(event, index)}
                 >
@@ -231,7 +236,7 @@ function Options({
                 <button
                   type="button"
                   className="off"
-                  aria-label={t(`删除选项“${text}”`, `Remove the option “${text}”`)}
+                  aria-label={t('删除选项“{text}”', 'Remove the option “{text}”', { text })}
                   onClick={() => remove(index)}
                 >
                   <Icon name="close" />
@@ -275,10 +280,18 @@ function Options({
 const restored = (tags: Tag[], first: Tag[]) =>
   first.reduce((all, tag, at) => (all.some(({ key }) => key === tag.key) ? all : [...all.slice(0, at), tag, ...all.slice(at)]), tags);
 
-const namesOf = (candidates: Candidate[]) =>
-  candidates.length > 3
-    ? t(`${candidates.slice(0, 2).map(({ name }) => name).join('、')}等 ${candidates.length} 个候选`, `${candidates.length} candidates`)
-    : candidates.map(({ name }) => name).join(t('、', ', '));
+const besideText = (labels: string[]) =>
+  t('与{quoted}同一行', 'On the same line as {names}', { quoted: quotedList(labels), names: list(labels) });
+function clearsText(candidates: Candidate[]) {
+  const [all, n] = [candidates.map(({ name }) => name), candidates.length];
+  return n > 3
+    ? t(
+        '保存后会清除{names}等 {n} 个候选在此处填写的内容。',
+        'Saving will clear what is filled in here for {n, plural, one {# candidate} other {# candidates}}.',
+        { names: list(all.slice(0, 2)), n },
+      )
+    : t('保存后会清除{names}在此处填写的内容。', 'Saving will clear what is filled in here for {names}.', { names: list(all) });
+}
 
 export function CriteriaField({
   criteria,
@@ -325,8 +338,9 @@ export function CriteriaField({
       !filled ||
       (await window.trek.confirm({
         message: t(
-          `删除“${label}”？保存后，${filled} 个候选中已填写的内容也会删除。`,
-          `Delete “${label}”? Once saved, what ${filled === 1 ? '1 candidate has' : `${filled} candidates have`} there goes too.`,
+          '删除“{label}”？保存后，{n} 个候选中已填写的内容也会删除。',
+          'Delete “{label}”? Saving will also delete what is filled in there for {n, plural, one {# candidate} other {# candidates}}.',
+          { label, n: filled },
         ),
         confirmLabel: t('删除', 'Delete'),
         cancelLabel: t('取消', 'Cancel'),
@@ -336,7 +350,7 @@ export function CriteriaField({
   }
   function add(text: string) {
     const next = withTyped(rows, text, booking);
-    setNote(next === rows && text.trim() ? t(`已有“${text.trim()}”`, `“${text.trim()}” is already there`) : '');
+    setNote(next === rows && text.trim() ? thereAlready(text.trim()) : '');
     onType('');
     if (next !== rows) onChange(next);
   }
@@ -353,7 +367,7 @@ export function CriteriaField({
       beside={
         rows.length > 0 && (
           <Segmented
-            label={t('编辑比较项的', 'Edit of the criteria')}
+            label={t('编辑比较项的', 'What to edit in the criteria')}
             options={[['list', t('内容', 'Content')], ['layout', t('排版', 'Layout')]]}
             value={view}
             onChange={setView}
@@ -385,16 +399,13 @@ export function CriteriaField({
             >
               {mates.length > 0 && (
                 <span className="hide">
-                  {t(
-                    `与${mates.map((one) => `“${one.label}”`).join('')}同一行`,
-                    `On a line with ${mates.map((one) => one.label).join(', ')}`,
-                  )}
+                  {besideText(mates.map((one) => one.label))}
                 </span>
               )}
               <button
                 type="button"
                 className="grip"
-                aria-label={t(`调整“${name}”的顺序`, `Move “${name}”`)}
+                aria-label={t('调整“{name}”的顺序', 'Move “{name}”', { name })}
                 {...tip(t('拖动排序', 'Drag to sort'), 'ArrowUp ArrowDown')}
                 onKeyDown={(event) => {
                   const by = { ArrowUp: -1, ArrowDown: 1 }[event.key];
@@ -419,7 +430,7 @@ export function CriteriaField({
               <Foot error={problem?.label} />
               <div className="kinds">
                 <Select
-                  label={t(`“${name}”的类型`, `Type of “${name}”`)}
+                  label={t('“{name}”的类型', 'Type of “{name}”', { name })}
                   value={type}
                   options={typeNames()}
                   onChange={(next) => {
@@ -438,7 +449,7 @@ export function CriteriaField({
                 />
                 {RANKED.includes(type) && (
                   <Select
-                    label={t(`“${name}”的最佳值`, `The best of “${name}”`)}
+                    label={t('“{name}”的最佳值', 'Best value of “{name}”', { name })}
                     value={better ?? ''}
                     options={betterNames(type)}
                     onChange={(next) => set({ better: next || null })}
@@ -447,7 +458,7 @@ export function CriteriaField({
                 {type === 'number' && (
                   <Input
                     kind="unit"
-                    aria-label={t(`“${name}”的单位`, `Unit of “${name}”`)}
+                    aria-label={t('“{name}”的单位', 'Unit of “{name}”', { name })}
                     placeholder={t('单位', 'Unit')}
                     maxLength={LENGTHS.unit}
                     autoComplete="off"
@@ -457,11 +468,11 @@ export function CriteriaField({
                 )}
                 {type === 'money' && (
                   <Select
-                    label={t(`“${name}”的计价方式`, `How “${name}” is counted`)}
+                    label={t('“{name}”的计价方式', 'How “{name}” is priced', { name })}
                     value={basis ?? 'total'}
                     options={[
                       ['total', t('按总价', 'As a total')],
-                      ['person', t('按人均', 'Per person')],
+                      ['person', tFor('kind of price', '按人均', 'Per person')],
                     ]}
                     onChange={(next) => set({ basis: next })}
                   />
@@ -470,7 +481,7 @@ export function CriteriaField({
               <button
                 type="button"
                 className="round remove"
-                aria-label={t(`删除“${name}”`, `Delete “${name}”`)}
+                aria-label={t('删除“{name}”', 'Delete “{name}”', { name })}
                 {...tip(t('删除', 'Delete'))}
                 onClick={() => void remove(row)}
               >
@@ -482,7 +493,7 @@ export function CriteriaField({
               {lost.length > 0 && (
                 <p className="losing" role="status">
                   <span>
-                    {t(`保存后会清除${namesOf(lost)}在此处填写的内容。`, `Saving clears what ${namesOf(lost)} had here.`)}
+                    {clearsText(lost)}
                   </span>
                   <button
                     type="button"

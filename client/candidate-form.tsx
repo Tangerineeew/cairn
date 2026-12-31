@@ -7,14 +7,16 @@ import { isLink, ledTo, type Shared } from './shared-place';
 import { PlaceField, type Kept } from './place-field';
 import { entriesOf, HoursField, hoursProblems, weekOf } from './hours';
 import { longest, runsOf } from './derive';
+import { NotesField } from './notes';
 import { fromDataUrl } from './image';
 import { imagesIn, PictureField, usePictures } from './picture-field';
 import { usePicture } from './pictures';
 import { post, type Candidate, type Comparison, type Criterion, type FoundPlace, type Rates, type ReadResult, type Value } from './api';
 import { checkEmail, checkPhone, LENGTHS } from '../shared/values.cjs';
-import { asNumber, date, many, t, typedNumber } from './i18n';
+import { asNumber, date, list, quoted, t, typedNumber } from './i18n';
 import { regionOf } from './regions';
-import { isMap, isShort, platformOf, siteOf } from '../shared/platforms.cjs';
+import { isMap, isShort, platformOf } from '../shared/platforms.cjs';
+import { siteName } from './platforms';
 import { isShared } from '../shared/lines.cjs';
 import { criterionName, said, stayClocks, TypeIcon } from './booking-type';
 import { flushSync } from 'react-dom';
@@ -160,12 +162,12 @@ export function CandidateForm({
       const { score, max, count } = rating;
       all.push({ key: `${rated.id}:score`, label: criterionName(rated), of: rated.id, draft: { score, max, count } });
     }
-    const site = { source: url && said(siteOf(url)) };
+    const site = { source: url && siteName(url) };
     // Nothing is sold on a map, and it is only known to be where a rating is from if it gave one.
     const map = !!url && isMap(url);
     if (rated && (!map || rating))
-      all.push({ key: `${rated.id}:source`, label: t('评分来源', 'Site of the rating'), of: rated.id, draft: site });
-    if (price && !map) all.push({ key: `${price.id}:source`, label: t('价格来源', 'Site of the price'), of: price.id, draft: site });
+      all.push({ key: `${rated.id}:source`, label: t('评分来源', 'Rating source'), of: rated.id, draft: site });
+    if (price && !map) all.push({ key: `${price.id}:source`, label: t('价格来源', 'Price source'), of: price.id, draft: site });
     return all.filter((part) => Object.values(part.fields ?? part.draft!).some(Boolean));
   }
   // What the form has where a part would go.
@@ -194,7 +196,7 @@ export function CandidateForm({
     const page = 'page' in outcome ? outcome.page : undefined;
     const placed = !!page && (!!page.name || !!page.address || page.lat !== null);
     const good = !!page && !page.failed && !!page.platform && (page.platform !== 'share' || placed);
-    const site = url && said(siteOf(url));
+    const site = url && siteName(url);
     const told = !!shared && page?.platform === 'share';
     const map = !!url && isMap(url);
     const parts = pageParts(url, page);
@@ -232,41 +234,57 @@ export function CandidateForm({
       shared.doubt === 'shifted' &&
         t(
           'Google 地图在中国大陆的坐标可能偏移几百米，请核对。',
-          'In mainland China, coordinates from Google Maps can be a few hundred metres off. Please check them.',
+          'In mainland China, coordinates from Google Maps can be a few hundred meters off. Check them.',
         ),
-      good && same && t('内容与已填写的相同。', 'It is what you already have.'),
+      good && same && t('内容与已填写的相同。', 'This matches what you already have.'),
     ] : [
-      good && missing.length > 0 && t(`没有读到：${missing.join('、')}。`, `Not found there: ${missing.join(', ')}.`),
+      good && missing.length > 0 && t('没有读到：{names}。', 'Not found: {names}.', { names: list(missing) }),
       good && !!page.image && !drawn && t('保留了原来的图片。', 'Kept the pictures you had.'),
-      good && same && t('读到的内容与已填写的相同。', 'What was read is what you already have.'),
+      good && same && t('读到的内容与已填写的相同。', 'Everything found matches what you already have.'),
     ];
     const got = read.filter(([, value]) => value).map(([label]) => label);
-    // Chinese has a space only next to Latin letters.
-    const named = site.replace(/^(?=\w)|(?<=\w)$/g, ' ');
-    const search = t('请在“地点”中搜索', 'please search under “Place”');
-    const next = map && lacking ? search : t('请手动填写', 'please fill in the form');
-    const doubt =
-      told &&
-      ((shared.doubt === 'far' && t('链接里的坐标超出范围', 'The coordinates in the link are out of range')) ||
-        (shared.doubt === 'centre' && t('链接里只有地图中心', 'The link only has the middle of the map')));
-    const doubted = doubt && doubt + (lacking ? t('，', ', so ') + search : t('，保留了原来的坐标', ', so your coordinates stay'));
+    // Chinese has a space only next to Latin letters, so its sentences have the site as `named`.
+    const sites = { site, named: site.replace(/^(?=\w)|(?<=\w)$/g, ' ') };
+    const search = map && lacking;
     const taken = shared?.text
-      ? t(`已从分享文字取得${got.join('、')}`, `From the shared text: ${got.join(', ')}`)
-      : t(`已从链接取得${got.join('、')}`, `From the link: ${got.join(', ')}`);
+      ? t('已从分享文字取得{names}', 'From the shared text: {names}', { names: list(got) })
+      : t('已从链接取得{names}', 'From the link: {names}', { names: list(got) });
+    // Why the coordinates of a link are not taken, and what to do instead.
+    function doubted() {
+      if (!told) return '';
+      if (shared.doubt === 'far')
+        return lacking
+          ? t('链接里的坐标超出范围，请在“地点”中搜索', 'The coordinates in the link are out of range. Search under “Place” instead')
+          : t('链接里的坐标超出范围，保留了原来的坐标', 'The coordinates in the link are out of range. Your coordinates were kept');
+      if (shared.doubt !== 'centre') return '';
+      return lacking
+        ? t('链接里只有地图中心，请在“地点”中搜索', 'The link only gives the center of the map. Search under “Place” instead')
+        : t('链接里只有地图中心，保留了原来的坐标', 'The link only gives the center of the map. Your coordinates were kept');
+    }
     // What came of it and what to do next, in one sentence.
     function outcomeText() {
       if ('problem' in outcome) return outcome.problem;
-      if (good && !told) return t(`已从${named}读取 ${count} 项`, `Read ${many(count, 'detail')} from ${site}`);
+      if (good && !told)
+        return t('已从{named}读取 {n} 项', 'Read {n, plural, one {# detail} other {# details}} from {site}', { ...sites, n: count });
+      const doubt = doubted();
       if (good) {
-        if (doubted) return `${taken}${t('，但', '. ')}${doubted}`;
-        return lacking ? `${taken}${t('，坐标', '. For coordinates, ')}${search}` : taken;
+        if (doubt) return t('{taken}，但{doubt}', '{taken}. {doubt}', { taken, doubt });
+        return lacking ? t('{taken}，坐标请在“地点”中搜索', '{taken}. For coordinates, search under “Place”', { taken }) : taken;
       }
-      if (doubted) return doubted;
+      if (doubt) return doubt;
       if (map && platformOf(url)?.id === 'naver')
-        return t('NAVER Map 暂时不提供坐标，请在“地点”中搜索', 'NAVER Map does not provide coordinates for now, so please search under “Place”');
-      if (told) return t(`这个${named}链接不含地点信息，${next}`, `This ${site} link does not say which place it is, so ${next}`);
-      if (page!.failed) return t(`未能读取这个${named}链接，${next}`, `This ${site} link could not be read, so ${next}`);
-      return t(`不支持自动读取这个${named}链接，${next}`, `This ${site} link cannot be read automatically, so ${next}`);
+        return t('NAVER Map 暂时不提供坐标，请在“地点”中搜索', 'NAVER Map does not provide coordinates for now. Search under “Place” instead');
+      if (told)
+        return search
+          ? t('这个{named}链接不含地点信息，请在“地点”中搜索', 'This {site} link does not say which place it is. Search under “Place” instead', sites)
+          : t('这个{named}链接不含地点信息，请手动填写', 'This {site} link does not say which place it is. Fill in the form by hand', sites);
+      if (page!.failed)
+        return search
+          ? t('未能读取这个{named}链接，请在“地点”中搜索', 'This {site} link could not be read. Search under “Place” instead', sites)
+          : t('未能读取这个{named}链接，请手动填写', 'This {site} link could not be read. Fill in the form by hand', sites);
+      return search
+        ? t('不支持自动读取这个{named}链接，请在“地点”中搜索', 'This {site} link cannot be read automatically. Search under “Place” instead', sites)
+        : t('不支持自动读取这个{named}链接，请手动填写', 'This {site} link cannot be read automatically. Fill in the form by hand', sites);
     }
     const offer = (key: string, text: string, action: string) => ({
       text,
@@ -276,15 +294,14 @@ export function CandidateForm({
         setFound((old) => old && { ...old, offers: old.offers.filter((one) => one.action !== action) });
       },
     });
-    const names = differing.map(({ label }) => label);
+    const names = list(differing.map(({ label }) => label));
     // Only what the page itself had. That its link and its site went in along with it is no news.
     const fresh = gaps.filter(({ key }) => !known.some((one) => one.key === key));
     const filled = [...fresh.map(({ label }) => label), ...(drawn ? [t('图片', 'Pictures')] : [])];
-    const kept = t(
-      `已填写的${names.join('、')}${told ? '与分享的不同' : '与网页不同'}，未改动。`,
-      `Kept what you have for: ${names.join(', ')}.`,
-    );
-    const instead = told ? t('改用分享的内容', 'Use what was shared') : t('改用网页内容', 'Use the page instead');
+    const kept = told
+      ? t('已填写的{names}与分享的不同，未改动。', 'Not changed, because what was shared is different: {names}.', { names })
+      : t('已填写的{names}与网页不同，未改动。', 'Not changed, because the web page is different: {names}.', { names });
+    const instead = told ? t('改用分享的内容', 'Use what was shared instead') : t('改用网页内容', 'Use the web page instead');
     setFound({
       good,
       text: outcomeText(),
@@ -293,12 +310,12 @@ export function CandidateForm({
       filled: told && filled.length === got.length ? [] : filled,
       notes: notes.filter((note) => typeof note === 'string'),
       offers: [
-        ...(names.length ? [offer('page', kept, instead)] : []),
+        ...(names ? [offer('page', kept, instead)] : []),
         ...(relinked ? [offer('link', t('保留了原来的链接。', 'Kept the link you had.'), t('改用这个链接', 'Use this link'))] : []),
       ],
     });
     // It makes way for what it filled in, unless there is something left to decide or to read.
-    if (good && !names.length && !relinked) setPulled(false);
+    if (good && !names && !relinked) setPulled(false);
   }
 
   // Only the page asked for last is waited for; an answer for an earlier one comes too late.
@@ -386,15 +403,19 @@ export function CandidateForm({
     if (!fields.name.trim()) found.name = t('请填写名称', 'Give it a name');
     const badLink = fields.website.trim() && linkProblem(fields.website);
     if (badLink) found.website = badLink;
-    if (fields.phone.trim() && !checkPhone(fields.phone)) found.phone = t(`最多 ${LENGTHS.phone} 个字符`, `At most ${LENGTHS.phone} characters`);
+    if (fields.phone.trim() && !checkPhone(fields.phone)) found.phone = t(
+      '最多 {max} 个字符',
+      'At most {max} characters',
+      { max: LENGTHS.phone },
+    );
     if (fields.email.trim() && !checkEmail(fields.email))
-      found.email = t('请填写完整的邮箱，例如 name@example.com', 'Write all of it, for example name@example.com');
+      found.email = t('请填写完整的邮箱，例如 name@example.com', 'Enter a full email address, such as name@example.com');
     if (fields.lat.trim() || fields.lng.trim())
       for (const [name, most] of [['lat', 90], ['lng', 180]] as const)
         if (Math.abs(asNumber(fields[name]) ?? Infinity) > most)
           found[name] = fields[name].trim()
-            ? t(`请填写 -${most} 到 ${most}`, `From -${most} to ${most}`)
-            : t('请同时填写纬度和经度', 'Write both latitude and longitude');
+            ? t('请填写 -{most} 到 {most}', 'Enter a number from -{most} to {most}', { most })
+            : t('请同时填写纬度和经度', 'Enter both latitude and longitude');
     for (const name of ['date', 'end_date'] as const)
       if (fields[name] !== first.fields[name]) Object.assign(found, outside(name, fields[name], days));
     const [mine, before] = [sent(fields), sent(first.fields)];
@@ -402,8 +423,8 @@ export function CandidateForm({
     if (moved && !momentsFit(mine, comparison)) {
       const timed = !!fields.end_time;
       found[timed ? 'end_time' : 'end_date'] = timed
-        ? t('须晚于开始时间，跨夜时请填写结束日期', 'After the start. Overnight, add an end date')
-        : t('结束日期不能早于开始日期', 'The end cannot be before the start');
+        ? t('须晚于开始时间，跨夜时请填写结束日期', 'Must be after the start. If it ends the next day, add an end date')
+        : t('结束日期不能早于开始日期', 'The end date cannot be before the start date');
     }
     if (booking.hours) Object.assign(found, hoursProblems(form.hours));
     const bad: Record<string, Problem> = {};
@@ -461,8 +482,9 @@ export function CandidateForm({
         notify(
           'error',
           t(
-            `${placeless.map((name) => `“${name}”`).join('、')}已被其他成员删除或更改类型，填写的内容未保存。`,
-            `Another member changed the criteria, so what you entered here was not saved: ${placeless.join(', ')}.`,
+            '{quoted}已被其他成员删除或更改类型，填写的内容未保存。',
+            'Another member deleted these criteria or changed their type, so what you entered was not saved: {names}.',
+            { quoted: list(placeless.map(quoted)), names: list(placeless) },
           ),
         );
       if (all) onClose();
@@ -474,11 +496,11 @@ export function CandidateForm({
     });
 
   // Beside opening hours, the time it is booked for says so.
-  const booked = booking.hours && said(booking.hours.booked);
+  const booked = booking.hours;
   const times: [keyof Fields, string][] = booking.stay
     ? stayClocks()
     : [
-        ['time', booked ? t(`${booked}时间`, `${booked} time`) : t('开始时间', 'Start time')],
+        ['time', booked ? said(booked.time, 'booked for') : t('开始时间', 'Start time')],
         ['end_time', t('结束时间', 'End time')],
       ];
   const inputOf = (criterion: Criterion) => (
@@ -529,7 +551,7 @@ export function CandidateForm({
       name={{
         value: fields.name,
         onChange: (value) => put('name', value),
-        placeholder: t(`${said(booking.name)}名称`, 'Name'),
+        placeholder: t('{type}名称', 'Name ({type})', { type: said(booking.name, 'type') }),
         max: LENGTHS.name,
         error: problems.name,
         first: !candidate,
@@ -537,7 +559,7 @@ export function CandidateForm({
       guard={hoursChanged || JSON.stringify([fields, drafts]) !== JSON.stringify([first.fields, first.drafts]) || pictures.changed}
       busy={reading || pictures.reading}
       saving={busy}
-      extra={busy && uploading > 0 && t(`正在上传图片，还剩 ${uploading} 张`, `Sending pictures, ${uploading} to go`)}
+      extra={busy && uploading > 0 && t('正在上传图片，还剩 {n} 张', 'Uploading pictures, {n} to go', { n: uploading })}
       aside={
         onArchive && { label: t('归档', 'Archive'), icon: 'archive', leaves: true, run: onArchive }
       }
@@ -593,7 +615,7 @@ export function CandidateForm({
                 near={comparison.date_from ?? undefined}
                 ends={[
                   {
-                    label: booked ? t(`${booked}日期`, `${booked} date`) : t('日期', 'Date'),
+                    label: booked ? said(booked.date, 'booked for') : t('日期', 'Date'),
                     value: fields.date,
                     wrong: problems.date,
                     onChange: (day) => put('date', day),
@@ -616,8 +638,9 @@ export function CandidateForm({
           {!booking.stay && !fields.date && comparison.date_from && (
             <p className="sub">
               {t(
-                `未填写日期时，按对比的 ${date(comparison.date_from)}`,
-                `Without a date, it is ${date(comparison.date_from)}, as in the comparison`,
+                '未填写日期时，按对比的 {date}',
+                'If you leave the date empty, the comparison\'s date applies: {date}',
+                { date: date(comparison.date_from) },
               )}
             </p>
           )}
@@ -643,14 +666,13 @@ export function CandidateForm({
           </Section>
         )}
         <Section icon="note" title={t('备注', 'Notes')} part="notes">
-          <textarea
-            className="trek-input"
-            rows={3}
+          <NotesField
+            bare={phone}
             aria-label={t('备注', 'Notes')}
             maxLength={LENGTHS.notes}
             placeholder={t('例如：需要爬坡，但有山景', 'For example: uphill, but with a mountain view')}
             value={fields.notes}
-            onChange={(event) => put('notes', event.target.value)}
+            onChange={(value) => put('notes', value)}
           />
         </Section>
       </div>

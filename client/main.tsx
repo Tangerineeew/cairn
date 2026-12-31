@@ -22,7 +22,7 @@ import { BasisSwitch, guestsText } from './values';
 import { Stack, TypePicker } from './booking-type';
 import { bookingType, type BookingType } from '../shared/booking-types.cjs';
 import manifest from '../trek-plugin.json';
-import { setLocale, t } from './i18n';
+import { language, list, loadMessages, setLocale, t } from './i18n';
 import type { BoardProps } from './context';
 import {
   get,
@@ -56,7 +56,7 @@ function Header({ trip }: { trip: string }) {
       <div>
         <span className="eyebrow">{trip}</span>
         <h1>{manifest.name}</h1>
-        <p>{t('共同比较候选，选定下一站。', 'Compare together, then pick the next stop.')}</p>
+        <p>{t('想去哪儿，一起挑。', 'Pick the next stop, together.')}</p>
       </div>
     </header>
   );
@@ -371,7 +371,7 @@ function Compared({
   const names = late.map(({ name }) => name);
 
   const scored = late.length
-    ? t(`${names.join('、')} 尚未完成打分`, `Still scoring: ${names.join(', ')}`)
+    ? t('{names} 尚未完成打分', 'Still scoring: {names}', { names: list(names) })
     : t('所有人都已打分', 'Everyone has scored');
 
   const props = useMemo<BoardProps>(
@@ -493,8 +493,8 @@ function Compared({
           <h2>{t('还没有候选', 'No candidates yet')}</h2>
           <p className="sub">
             {canEdit
-              ? t('粘贴链接或手动填写，添加两个以上即可对比。', 'Paste a link or fill it in. Two or more can be compared.')
-              : t('添加候选后，你可以在这里查看并打分。', 'Once there are some, you can view and score them here.')}
+              ? t('粘贴链接或手动填写，添加两个以上即可对比。', 'Paste a link or fill in the form. Once there are two or more, you can compare them.')
+              : t('添加候选后，你可以在这里查看并打分。', 'Once candidates are added, you can view and score them here.')}
           </p>
         </>
       )}
@@ -518,21 +518,25 @@ function Compared({
 
 function Root() {
   const [context, setContext] = useState<Context | null>(null);
-  useEffect(
-    () =>
-      window.trek.onContext((next) => {
-        setLocale(next.locale);
-        document.documentElement.lang = next.locale || 'en';
-        setContext(next);
-      }),
-    [],
-  );
+  useEffect(() => {
+    let last: Context;
+    return window.trek.onContext(async (next) => {
+      last = next;
+      const messages = await loadMessages(next.locale);
+      // The language may have changed again meanwhile.
+      if (last !== next) return;
+      setLocale(next.locale, messages);
+      document.documentElement.lang = language();
+      setContext(next);
+    });
+  }, []);
   useEffect(turnWheel, []);
   if (!context?.tripId) return null;
   const phone = context.viewport?.formFactor === 'phone';
   return (
     <Phone.Provider value={phone}>
-      <App key={context.tripId} trip={context.tripId} phone={phone} />
+      {/* Begins anew in another language, as cards and forms keep words of the one they were drawn in. */}
+      <App key={`${context.tripId} ${language()}`} trip={context.tripId} phone={phone} />
       <Tips />
     </Phone.Provider>
   );

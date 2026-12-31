@@ -1,6 +1,6 @@
 export type BookingTypeId = 'hotel' | 'restaurant' | 'event' | 'tour' | 'parking' | 'other';
 // Chinese, then English.
-export type Words = [string, string];
+export type Words = [string, string, ...string[]];
 export type CriterionType = 'text' | 'number' | 'stars' | 'bool' | 'choice' | 'tags' | 'date' | 'money' | 'rating' | 'link';
 export type BookingType = {
   id: BookingTypeId;
@@ -12,7 +12,7 @@ export type BookingType = {
   top: Words;
   example: Words;
   category: [icon: string, name: string];
-  hours?: { meals: boolean; booked: Words };
+  hours?: { meals: boolean; booked: Words; date: Words; time: Words };
   pictures: Words[];
   criteria: {
     label: Words;
@@ -31,6 +31,7 @@ type Dates = { date_from: string | null; date_to: string | null };
 
 export const BOOKING_TYPES: BookingType[];
 export const BUILT_IN: BookingType['criteria'];
+export const PICTURES: Words[];
 export function bookingType(id: BookingTypeId): BookingType;
 export function pictureLabel(text: string): Words | undefined;
 export function keptLabel(text: string): string;

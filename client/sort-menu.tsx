@@ -1,6 +1,6 @@
 import { Menu } from './ui';
 import { startOf } from './sort';
-import { t } from './i18n';
+import { inside, t } from './i18n';
 import type { SortState } from './use-sort';
 
 // What the cards are sorted by, and which way round. It stands on its own, beside the cards and not in the bar above them.
@@ -12,7 +12,7 @@ export function SortMenu({ sorting, stale }: { sorting: SortState; stale: boolea
     by === 'added'
       ? [t('最新的在前', 'Newest first'), t('最早的在前', 'Oldest first')]
       : [t('从高到低', 'High to low'), t('从低到高', 'Low to high')];
-  const way = by === 'custom' ? '' : t(`，${down ? high : low}`, `, ${(down ? high : low).toLowerCase()}`);
+  const way = inside(down ? high : low);
   const ways = [
     { label: high, down: true },
     { label: low, down: false },
@@ -25,7 +25,11 @@ export function SortMenu({ sorting, stale }: { sorting: SortState; stale: boolea
         </button>
       )}
       <Menu
-        label={t(`排序：${name}${way}`, `Sorted by: ${name}${way}`)}
+        label={
+          by === 'custom'
+            ? t('排序：{name}', 'Sorted by: {name}', { name })
+            : t('排序：{name}，{way}', 'Sorted by: {name}, {way}', { name, way })
+        }
         icon={by === 'custom' ? 'grip' : down ? 'descending' : 'ascending'}
         text={name}
         items={[
