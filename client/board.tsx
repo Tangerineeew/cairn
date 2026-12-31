@@ -5,7 +5,7 @@ import { pictureName } from './booking-type';
 import { BasisSwitch } from './values';
 import { Card, type Act, type Shape } from './card';
 import { CompareRows, CompareTable } from './compare';
-import { BAR, Engine, goesRound, LABEL, NAME, REACH, readsDown, type Rect } from './engine';
+import { BAR, BASKET, Engine, goesRound, LABEL, LEDGE, NAME, REACH, readsDown, type Rect } from './engine';
 import { project, QUICK, RESPONSE, Speed } from './motion';
 import { judge, unarchived } from './derive';
 import { cardButton, useShortcuts } from './shortcuts';
@@ -40,11 +40,8 @@ let arrived = false;
 const SLACK = 9;
 // About as many as stand side by side; more of them keep to their small pictures.
 const FEW = 4;
-// How high the line above the cards is, with the title and the order in it, how much room the basket needs
-// beside them, and what the bottom of a small window keeps free.
+// How high the line above the cards is, with the title and the order in it.
 const AHEAD = 48;
-const BASKET = 80;
-const LEDGE = 72;
 // How close to the edge a held card scrolls the page, and by how many pixels a frame at most.
 const EDGE = 72;
 const PULL = 14;
@@ -128,7 +125,7 @@ export function Board({
   const line = title || (sorts && !phone) ? AHEAD : 0;
   // Where the basket would lie on a card, it has a strip of its own.
   const small = phone || size.area.x < BASKET;
-  const ledge = small && view === 'overview' && active.length > 0 ? LEDGE : 0;
+  const ledge = small && ((view === 'overview' && active.length > 0) || (view === 'archive' && !phone)) ? LEDGE : 0;
   // What only the cards that stand out say. All of them are as high as the longest takes at its full width.
   const abouts = () => board.chosen.flatMap((id) => engine.elements.get(id)?.querySelector<HTMLElement>('.lead-text') ?? []);
   const about = () => Math.max(0, ...abouts().map(({ offsetHeight }) => offsetHeight)) || engine.layout.about;
@@ -683,7 +680,7 @@ export function Board({
                 </>
               )}
             </h2>
-            {!small && order}
+            {!phone && order}
           </div>
         )}
         {gaps.map((gap, index) => (
@@ -758,7 +755,7 @@ export function Board({
         )}
       </div>
       {view === 'details' && <Pager ids={row} at={at!} onStep={board.step} />}
-      {ledge > 0 && <div className="ledge">{order}</div>}
+      {ledge > 0 && view === 'overview' && <div className="ledge">{phone && order}</div>}
       {show.burst && <Confetti from={engine.boxes().get(front ?? '') ?? engine.basket} w={size.w} h={size.h} />}
       <p className="hide" role="status">
         {spoken}

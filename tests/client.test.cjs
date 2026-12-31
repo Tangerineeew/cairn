@@ -1621,6 +1621,8 @@ test('each comparison keeps its own order', async (t) => {
   await order('晚餐', '乙甲');
   refuse();
   await until(() => app.button('排序：添加时间，最新的在前'));
+  // Above the cards, however little room there is beside them, as TREK has a button of its own in the lower corner.
+  assert.deepEqual(['.ahead', '.ledge'].map((where) => app.doc.querySelectorAll(`${where} .sorts`).length), [1, 0]);
   assert.equal((await world.get(OWNER, 'state', { id: ids.晚餐 })).comparison.sort.by, 'added');
   await shows('住处 [晚餐] 演出 备选');
   assert.deepEqual(app.errors, []);
@@ -2053,6 +2055,104 @@ test('a card that has arrived stands on whole pixels', (t) => {
       if (/scale\(1\.0000\)/.test(css(id)))
         assert.doesNotMatch(css(id), /\.(?!00)\d\dpx/, `${what}: ${id} on whole pixels`);
     }
+  }
+});
+
+// What the style sheet makes of a line of writing on a long card, of which the last stays at the end of it.
+const written = (lay, id, end, dock) => {
+  const [x, y, cut, foot, o] = ['x', 'y', 'cut', 'foot', 'o'].map((name) => parseFloat(lay.style[`--${name}-${id}`]));
+  return { x, right: cut, bottom: dock ? end + Math.min(y, foot - end) : Math.min(end + y, foot), foot, o };
+};
+test('what is written on a card never lies beside it', (t) => {
+  let frame;
+  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), requestAnimationFrame: (next) => ((frame = next), 1) });
+  t.after(() => ['matchMedia', 'requestAnimationFrame'].forEach((name) => delete globalThis[name]));
+  const style = () => ({
+    setProperty(name, value) {
+      this[name] = value;
+    },
+  });
+  const row = ['a', 'b', 'c', 'd'];
+  const front = { view: 'details', at: 'b' };
+  for (const [what, more, first, after] of [
+    ['from the pile', {}, {}, { compared: row }],
+    ['two of them', {}, {}, { compared: ['b', 'd'] }],
+    ['from the details', {}, front, { compared: row }],
+    ['one more', {}, { view: 'compare', compared: ['a', 'b'] }, { compared: ['a', 'b', 'c'] }],
+    ['one less', {}, { view: 'compare', compared: row }, { compared: ['a', 'b', 'd'] }],
+    ['with frames left out', { step: 90 }, {}, { compared: row }],
+    ['from right to left', { rtl: true }, {}, { compared: row }],
+  ]) {
+    const { step = 16, ...look } = more;
+    const engine = new logic.Engine();
+    const lines = [300, 600].map((end) => ({ offsetTop: end - 100, offsetHeight: 100, style: style(), classList: { contains: () => end === 600 } }));
+    const lay = { style: style(), firstElementChild: { offsetHeight: 900 }, scrollTop: 0, querySelectorAll: () => lines, toggleAttribute() {} };
+    for (const id of row) engine.elements.set(id, { style: { cssText: '' } });
+    engine.pile = { x: 500, y: 700, w: 46, h: 64 };
+    const set = (change) => engine.change(() => (engine.layout = { ...engine.layout, ...change }));
+    const layer = (id) => Number(/z-index:(\d+)/.exec(engine.elements.get(id).style.cssText)[1]);
+    set({ w: 1440, h: 800, area: { x: 160, y: 200, w: 1120 }, row, ...look });
+    const run = (check) => {
+      for (let at = performance.now(), left = 200; frame && left; left -= 1) {
+        const next = frame;
+        frame = null;
+        next((at += step));
+        check?.();
+      }
+    };
+    run();
+    if (first.view === 'compare') engine.lay = lay;
+    set(first);
+    run();
+    engine.lay = lay;
+    set({ view: 'compare', ...after });
+    let seen = 0;
+    run(() => {
+      const { compared } = engine.layout;
+      const shown = engine.shown();
+      const { left, each, gap, w: width } = engine.columns;
+      for (const [index, id] of compared.entries()) {
+        const box = shown.get(id);
+        const [end, bottom] = [box.x + box.w * box.s, box.y + box.h * box.s];
+        for (const [at, line] of lines.entries()) {
+          const { x, right, bottom: low, o } = written(lay, id, parseFloat(line.style['--end']), at > 0);
+          const start = left + index * each + gap / 2 + x * (look.rtl ? -1 : 1);
+          assert.ok(Math.abs(start - box.x) < 0.02 && start + width - right <= end + 0.02, `${what}: ${id} as wide as its card`);
+          assert.ok(low + logic.BAR + 4 + engine.head <= bottom + 0.02, `${what}: ${id} no longer than its card`);
+          if (o > 0 && o < 1) seen += 1;
+        }
+        for (const other of row.filter((one) => !compared.includes(one))) assert.ok(layer(other) < layer(id), `${what}: ${other} goes behind ${id}`);
+        for (const other of compared) {
+          const under = shown.get(other);
+          if (other >= id || box.x >= under.x + under.w * under.s - 1 || under.x >= end - 1) continue;
+          assert.ok(layer(id) > 80, `${what}: ${id} covers what is written on ${other}`);
+        }
+      }
+    });
+    if (step === 16 && first.view !== 'compare') assert.ok(seen > 5, `${what}: it comes in along with the card`);
+    for (const id of engine.layout.compared) assert.equal(written(lay, id, 300).o, 1, `${what}: ${id} can be read in the end`);
+  }
+});
+
+// The corner is TREK's: a button of 48 pixels, 24 from either edge.
+test('nothing to press ends up in the lower corner', (t) => {
+  Object.assign(globalThis, { matchMedia: () => ({ matches: true }), requestAnimationFrame: () => 1 });
+  t.after(() => ['matchMedia', 'requestAnimationFrame'].forEach((name) => delete globalThis[name]));
+  const row = [...'abcdefgh'];
+  for (const [w, count] of [1024, 1268, 1280, 1440, 1920].flatMap((width) => [2, 3, 4, 5, 8].map((many) => [width, many]))) {
+    const engine = new logic.Engine();
+    engine.lay = { firstElementChild: { offsetHeight: 2000 } };
+    const side = Math.max(24, (w - 1112) / 2);
+    const ledge = side < logic.BASKET ? logic.LEDGE : 0;
+    const area = { x: side, y: 200, w: w - 2 * side };
+    engine.layout = { ...engine.layout, w, h: 690, area, ledge, row, view: 'compare', compared: row.slice(0, count) };
+    const clear = ({ x, y, w: wide, h }, room) => x + wide <= w - 72 || y + h <= room - 72;
+    for (const id of engine.layout.compared) {
+      const box = engine.boxes().get(id);
+      assert.ok(box.x > w - 24 || clear(box, 690), `${count} compared at ${w}: ${id}`);
+    }
+    engine.layout = { ...engine.layout, view: 'archive', row: [], archived: row };
+    for (const box of engine.boxes().values()) assert.ok(clear(box, engine.extent), `archive at ${w}, scrolled to its end`);
   }
 });
 
@@ -4111,6 +4211,7 @@ for (const formFactor of ['desktop', 'phone'])
 
 test('a finger takes the open card once it has rested on it', async (t) => {
   const { app } = await scored(t, { 甲: 8, 乙: 6 }, OWNER, { formFactor: 'phone' });
+  await until(() => app.doc.querySelector('.ledge .sorts'));
   const fire = (kind, at) => app.pointer(kind, app.doc.querySelector('.card[data-shape=open] .hit'), at, 'touch');
   const dragging = () => !!app.doc.querySelector('[data-dragging]');
   const take = async (name) => {

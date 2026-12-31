@@ -60,6 +60,10 @@ export const NAME = 26;
 const PAGER = 44;
 // How close to the basket counts as over it.
 const NEAR = 64;
+// How much room the basket, or the button TREK floats in the other corner, needs beside the cards, and what the bottom keeps free where
+// there is less.
+export const BASKET = 80;
+export const LEDGE = 72;
 // The least width of a long card in a comparison.
 const LONG = 236;
 // This many go round without an end, and as many as this are seen on either side.
@@ -293,7 +297,10 @@ export class Engine {
   }
   get tall() {
     const table = (this.lay?.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
-    return this.rows ? this.head : Math.min(this.layout.h - BAR - 16, this.head + table + 2);
+    if (this.rows) return this.head;
+    const { left, gap } = this.columns;
+    const under = !this.layout.phone && left + gap / 2 < BASKET ? LEDGE : 12;
+    return Math.min(this.layout.h - BAR - 4 - under, this.head + table + 2);
   }
   // What is written on the long cards goes from below their label down to their end; the rows take all that is left below the small ones.
   fit() {
@@ -306,6 +313,14 @@ export class Engine {
       : [left, from, this.tall - this.head - 1];
     const place = { insetInlineStart: start, width, top: top + this.top, height };
     for (const [key, value] of Object.entries(place)) Object.assign(this.lay.style, { [key]: `${value}px` });
+    if (this.rows) return;
+    // How far down each line ends, for a card that is not that long yet.
+    const lines = [...this.lay.querySelectorAll<HTMLElement>('.line')];
+    const ends = lines.map(({ offsetTop, offsetHeight }) => offsetTop + offsetHeight);
+    lines.forEach((line, index) => line.style.setProperty('--end', `${ends[index]}px`));
+    const dock = lines.findIndex((line) => line.classList.contains('dock'));
+    this.lay.style.setProperty('--dock-end', `${ends[dock]}px`);
+    this.lay.style.setProperty('--dock', `${lines[dock].offsetHeight}px`);
   }
   private column(index: number) {
     const { left, each, gap } = this.columns;
@@ -419,16 +434,17 @@ export class Engine {
   // Room below the last row for what floats over the bottom.
   get extent() {
     const { view, archived, ledge } = this.layout;
-    return view === 'archive' ? this.grid(archived.length, true).bottom + 24 : this.parts.bottom + (ledge ? ledge + 4 : 120);
+    if (view === 'archive') return this.grid(archived.length, true).bottom + (ledge || 24);
+    return this.parts.bottom + (ledge ? ledge + 4 : 120);
   }
 
   boxes() {
     const { view, row, archived, compared, at } = this.layout;
     const { top, basket } = this;
     const boxes = new Map<string, Box>();
-    // Outside the overview, whatever is not shown waits unseen where it was, so only what is chosen moves.
+    // Outside the overview, whatever is not shown waits unseen where it was, behind the others, so only what is chosen moves.
     for (const [id, box] of this.laid())
-      boxes.set(id, view === 'overview' ? box : { ...box, y: box.y - this.saved + top, o: 0 });
+      boxes.set(id, view === 'overview' ? box : { ...box, y: box.y - this.saved + top, o: 0, z: 0 });
     if (view === 'archive') for (const [id, box] of this.cells(archived, true)) boxes.set(id, box);
     else {
       // An archived card lies unseen in the basket, and passes over the others on its way there.
@@ -542,6 +558,8 @@ export class Engine {
       this.offsets.set(id, offset);
     }
     this.thrown = null;
+    // What is written on the cards is in its new order already, so nothing waits for the next frame.
+    if (view === 'compare') this.draw();
     this.run();
   }
   // The first time a comparison opens, its cards move from one stack to their places.
@@ -588,12 +606,21 @@ export class Engine {
     const side = rtl ? -1 : 1;
     const shown = this.shown();
     const { ids: turned } = this.stack;
+    const long = view === 'compare' && !this.rows;
+    // How far apart it is from those that lie further back, side by side being where all of them are going. Less than nothing is over one.
+    const apart = (id: string) => {
+      const { x, w, s, z } = shown.get(id)!;
+      const behind = compared.map((other) => shown.get(other)!).filter((other) => other.z < z);
+      return Math.min(...behind.map((other) => Math.max(x - other.x - other.w * other.s, other.x - x - w * s)));
+    };
     for (const [id, { x, y, w, h, p, s, r, m, n, o, z }] of shown) {
       const element = this.elements.get(id);
       if (!element) continue;
       const seen = clamp(o);
-      // One that is on its way back to a smaller place stays above the others until it is there.
-      const above = (this.offsets.get(id)?.w.d ?? 0) > 1 && z < 60 ? 100 : 0;
+      // One that is on its way back to a smaller place where it is seen stays above the others until it is there, and one that is still
+      // over another in a comparison above what is written on that.
+      const back = (this.offsets.get(id)?.w.d ?? 0) > 1 && z > 0 && z < 60;
+      const above = back || (long && z < 100 && compared.includes(id) && apart(id) < 0) ? 100 : 0;
       // A layer of its own keeps showing what was painted when it was made, so a card that has arrived has none and stays sharp.
       const moving = this.offsets.has(id) || this.held?.ids.includes(id) || (this.turn.d && turned.includes(id));
       const start = x - (w * (1 - s)) / 2;
@@ -608,8 +635,8 @@ export class Engine {
         `--shade-of:${clamp(m).toFixed(3)}`,
         `--out:${clamp(n).toFixed(3)}`,
         `--leaf-seen:${n > 0.002 ? 'visible' : 'hidden'}`,
-        // Stays solid for most of the way out, and all the way into the basket, which hides it.
-        `opacity:${(archived.includes(id) ? Math.ceil(seen) : seen ** 0.4).toFixed(3)}`,
+        // Stays solid for most of the way out unless it goes behind the others, and all the way into the basket, which hides it.
+        `opacity:${(archived.includes(id) ? Math.ceil(seen) : z > 0 ? seen ** 0.4 : seen).toFixed(3)}`,
         `visibility:${seen ? 'visible' : 'hidden'}`,
         `z-index:${z + above}`,
       ].join(';');
@@ -617,13 +644,25 @@ export class Engine {
       this.drawn.set(id, style);
       element.style.cssText = style;
     }
-    if (view !== 'compare' || !this.lay || this.rows) return;
-    // What is written on a long card moves along with it, and shows once the card has its full length.
+    if (!long || !this.lay) return;
+    // What is written on a long card begins below its name wherever that is and ends where the card does. It shows over the last of the
+    // way to its full length, once the card is upright and over no other.
+    const { tall, head, lay } = this;
+    const from = BAR + 4 + this.top + head;
+    const { w: width, gap } = this.columns;
+    lay.toggleAttribute('data-moves', this.offsets.size > 0);
     for (const [index, id] of compared.entries()) {
-      const { x, h } = shown.get(id)!;
+      const { x, y, w, h, p, s, r, n } = shown.get(id)!;
       const lifted = this.held?.ids[0] === id;
-      this.lay.style.setProperty(`--x-${id}`, `${((x - this.column(index)) * side).toFixed(2)}px`);
-      this.lay.style.setProperty(`--o-${id}`, lifted ? '0' : clamp(1.2 - Math.abs(this.tall - h) / 90).toFixed(3));
+      const pixels = {
+        x: (x - this.column(index)) * side,
+        y: y + (p + LABEL) * s - from,
+        cut: Math.max(0, width - w * s),
+        foot: y + h * s - from + lay.scrollTop,
+      };
+      for (const [name, value] of Object.entries(pixels)) lay.style.setProperty(`--${name}-${id}`, `${value.toFixed(2)}px`);
+      const seen = Math.min(clamp(((h * s) / tall - 0.7) * 4), clamp((2 * apart(id)) / gap)) * clamp(1 - Math.abs(r)) * (1 - clamp(n));
+      lay.style.setProperty(`--o-${id}`, lifted ? '0' : seen.toFixed(3));
     }
   }
 }
