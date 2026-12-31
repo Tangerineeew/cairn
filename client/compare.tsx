@@ -91,13 +91,10 @@ function useCriteria({ shown, props }: { shown: Candidate[]; props: BoardProps }
 }
 
 // What is written on the long cards below their picture. It is one table over all of them, so each criterion lines up across the cards;
-// the engine says where each card is and how large, through `--x-…` and the like, and whether that shows here.
-const PLACE = { x: '0px', y: '0px', s: '1', v: 'visible' };
+// the engine moves all that is of a card along with it.
 export const CompareTable = memo(function CompareTable({ shown, props }: { shown: Candidate[]; props: BoardProps }) {
   const { members, canEdit, onSettings } = props;
   const { price, lead, criteria, texts, more, cell, mends } = useCriteria({ shown, props });
-  const column = ({ id }: Candidate) =>
-    Object.fromEntries(Object.entries(PLACE).map(([name, still]) => [`--${name}`, `var(--${name}-${id}, ${still})`])) as CSSProperties;
   const row = (
     key: string,
     label: string,
@@ -116,7 +113,7 @@ export const CompareTable = memo(function CompareTable({ shown, props }: { shown
       {shown.map((candidate, index) => {
         const mend = mends(candidate, key, label, !!filled?.(candidate));
         return (
-          <div role="cell" key={candidate.id} className={mend.edit && 'mends'} style={column(candidate)} onClick={pressed(mend.edit)}>
+          <div role="cell" key={candidate.id} className={mend.edit && 'mends'} data-of={candidate.id} onClick={pressed(mend.edit)}>
             {edit ? (
               <button
                 type="button"
@@ -171,7 +168,7 @@ export const CompareTable = memo(function CompareTable({ shown, props }: { shown
       })}
       {more && (
         <div role="row" className="line more">
-          <span role="cell" style={column(shown[0])}>
+          <span role="cell" data-of={shown[0].id}>
             {more}
           </span>
         </div>

@@ -2163,8 +2163,9 @@ test('a card that has arrived stands on whole pixels', (t) => {
 test('cards stay solid while they move', (t) => {
   let frame;
   let reduced = false;
+  // Each frame is drawn some way into it, as in a browser.
   let clock = 0;
-  t.mock.method(performance, 'now', () => clock);
+  t.mock.method(performance, 'now', () => clock + 12);
   Object.assign(globalThis, { matchMedia: () => ({ matches: reduced }), requestAnimationFrame: (next) => ((frame = next), 1) });
   t.after(() => ['matchMedia', 'requestAnimationFrame'].forEach((name) => delete globalThis[name]));
   const style = () => ({
@@ -2202,10 +2203,17 @@ test('cards stay solid while they move', (t) => {
     reduced = still;
     const engine = new logic.Engine();
     const lines = [200, 500].map((offsetTop) => ({ offsetTop, style: style() }));
-    const lay = { style: style(), firstElementChild: { offsetHeight: 900 }, scrollTop: 0, querySelectorAll: () => lines, toggleAttribute() {} };
+    const table = () => {
+      const cells = row.map((of) => ({ dataset: { of }, style: {} }));
+      const flags = {};
+      const find = (which) => (which === '.line' ? lines : cells);
+      const flag = { toggleAttribute: (name, on) => (flags[name] = on), removeAttribute: (name) => (flags[name] = false) };
+      return { cells, flags, ...flag, style: style(), firstElementChild: { offsetHeight: 900 }, scrollTop: 0, querySelectorAll: find };
+    };
+    const lay = table();
     let carried = null;
-    const copy = { style: { ...style(), removeProperty() {} }, remove: () => (carried = null) };
-    Object.assign(lay, { cloneNode: () => copy });
+    const copy = { ...table(), remove: () => (carried = null) };
+    lay.cloneNode = () => copy;
     for (const id of row) engine.elements.set(id, { style: { cssText: '' }, append: () => (carried = id) });
     engine.pile = { x: 500, y: 700, w: 46, h: 64 };
     engine.veil = { style: style() };
@@ -2225,9 +2233,10 @@ test('cards stay solid while they move', (t) => {
     run(null, 200);
     // Its own words are hidden only while it carries a copy of them.
     const read = (id) => {
-      const there = lay.style[`--v-${id}`] !== 'hidden';
-      assert.equal(there, carried !== id, `${what}: ${id} is written on once`);
-      return Number(lay.style['--o']);
+      if (lay.flags['data-waits']) return false;
+      const seen = ({ cells }) => cells.find(({ dataset }) => dataset.of === id).style.visibility !== 'hidden';
+      assert.deepEqual([seen(lay), !!carried && seen(copy)], [carried !== id, carried === id], `${what}: ${id} is written on once`);
+      return true;
     };
     for (const [turn, change] of steps.entries()) {
       const { view, compared } = { ...engine.layout, ...change };
@@ -2249,6 +2258,8 @@ test('cards stay solid while they move', (t) => {
       near(1);
       if (view === 'compare' && !change.held) assert.deepEqual(pile().filter((id) => stays.includes(id)), stays, `${what}: none passes another`);
       let [veiled, opened] = [false, false];
+      const handed = () => Object.entries(lay.style).filter(([name]) => name.startsWith('--'));
+      const before = handed();
       const check = () => {
         near(step * 11);
         const shown = engine.shown();
@@ -2267,6 +2278,7 @@ test('cards stay solid while they move', (t) => {
             assert.ok(from + cut >= y + h * s - 0.51, `${what}: no row over a small card`);
           return;
         }
+        assert.deepEqual(handed(), before, `${what}: the table hands nothing new down to all that is written in it`);
         assert.equal(new Set(compared.map(read)).size, 1, `${what}: all can be read or none`);
         if (!read(compared[0])) return;
         const { left: beside, each, gap, w: width } = engine.columns;
@@ -2274,7 +2286,8 @@ test('cards stay solid while they move', (t) => {
           const { x, y, w, h, p, s } = shown.get(id);
           assert.ok(carried !== id || Math.abs(w - width) < 0.1, `${what}: ${id} is only made smaller in a hand`);
           if (carried === id) return [];
-          const [dx, dy, size] = ['x', 'y', 's'].map((name) => parseFloat(lay.style[`--${name}-${id}`]));
+          const { transform } = lay.cells.find(({ dataset }) => dataset.of === id).style;
+          const [dx, dy, size] = transform.match(/-?[\d.]+/g).map(Number);
           const start = beside + index * each + gap / 2 + dx * (look.rtl ? -1 : 1);
           const alike = Math.abs(start - x) < 0.02 && Math.abs(size * width - w * s) < 0.1;
           assert.ok(alike, `${what}: ${id} is as wide as what is written on it`);
@@ -2286,6 +2299,7 @@ test('cards stay solid while they move', (t) => {
       };
       const frames = run(check, turn < steps.length - 1 ? left : 200);
       assert.equal(frames < 2, still, `${what}: ${frames} frames`);
+      assert.ok(step > 16 || frames * step < 800, `${what}: takes ${frames * step} ms`);
       assert.equal(opened, veiled, `${what}: the veil opens for those that come and go`);
     }
     if (engine.layout.view === 'compare') assert.ok(engine.layout.compared.every(read), `${what}: all can be read in the end`);

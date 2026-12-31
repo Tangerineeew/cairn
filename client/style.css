@@ -477,10 +477,11 @@ button.people::after { content: ''; position: absolute; inset: min(0px, (100% - 
 :is(.rise > .acts, .shot) > .round { width: var(--press); height: var(--press); border-radius: 50%; background: none; color: var(--ink); }
 .trek-ui .acts .round:focus-visible { border-radius: 50%; }
 /* It is gone at once when the cards begin to move, and comes in on all of them together. */
-.lay { position: absolute; z-index: 80; inset-inline-start: 0; box-sizing: border-box; overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: none; opacity: var(--o); transition: opacity calc(var(--o) * 100ms) ease-out; }
+.lay { position: absolute; z-index: 80; inset-inline-start: 0; box-sizing: border-box; overflow: hidden auto; overscroll-behavior-y: contain; scrollbar-width: none; transition: opacity 100ms ease-out; }
+.lay[data-waits] { opacity: 0; transition: none; }
 .trek-ui .lay:focus-visible { border-radius: 16px; }
 .line { display: grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
-.line > [role="cell"] { --reach: 4px; position: relative; min-width: 0; margin-inline: calc(var(--gap) / 2 + 1px); padding: 7px 12px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; visibility: var(--v); transform: translate(var(--x), var(--y)) scale(var(--s)); transform-origin: left calc(-1 * var(--top, 0px)); }
+.line > [role="cell"] { --reach: 4px; position: relative; min-width: 0; margin-inline: calc(var(--gap) / 2 + 1px); padding: 7px 12px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; transform-origin: left calc(-1 * var(--top, 0px)); }
 /* What can only be scrolled to stays out of sight below a card that is not in its place yet. */
 .lay[data-moves] .line > [role="cell"] { clip-path: inset(-14px 0 calc(100% + var(--top) - var(--room))); }
 [dir="rtl"] .line > [role="cell"] { transform-origin: right calc(-1 * var(--top, 0px)); }

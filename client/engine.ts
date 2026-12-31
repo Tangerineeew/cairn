@@ -622,17 +622,16 @@ export class Engine {
     if (!this.lay || !element || this.taken?.id === id) return;
     this.leave();
     const copy = this.lay.cloneNode(true) as HTMLElement;
-    const { compared } = this.layout;
-    for (const other of compared) {
-      for (const name of ['x', 'y', 's']) copy.style.removeProperty(`--${name}-${other}`);
-      copy.style.setProperty(`--v-${other}`, other === id ? 'visible' : 'hidden');
-    }
-    const place = { '--o': '1', top: `${this.head}px`, 'inset-inline-start': `${-this.column(compared.indexOf(id))}px` };
-    for (const [key, value] of Object.entries(place)) copy.style.setProperty(key, value);
+    for (const cell of this.cellsIn(copy)) Object.assign(cell.style, { transform: '', visibility: cell.dataset.of === id ? '' : 'hidden' });
+    Object.assign(copy.style, { top: `${this.head}px`, insetInlineStart: `${-this.column(this.layout.compared.indexOf(id))}px` });
+    copy.removeAttribute('data-waits');
     copy.inert = true;
     element.append(copy);
     copy.scrollTop = this.lay.scrollTop;
     this.taken = { id, copy };
+  }
+  private cellsIn(lay: HTMLElement) {
+    return lay.querySelectorAll<HTMLElement>('[data-of]');
   }
   private leave() {
     this.taken?.copy.remove();
@@ -660,6 +659,9 @@ export class Engine {
   run() {
     if (this.frame) return;
     this.last = performance.now();
+    this.next();
+  }
+  private next() {
     this.frame = requestAnimationFrame((at) => this.tick(at));
   }
   private tick(at: number) {
@@ -676,7 +678,8 @@ export class Engine {
     }
     if (!this.offsets.size) this.layers = this.layout.compared;
     this.draw();
-    if (this.offsets.size || (this.turn.d && !this.turning)) this.run();
+    // Counts from this frame, not from when it is drawn, or a slow one would hold everything up.
+    if (this.offsets.size || (this.turn.d && !this.turning)) this.next();
   }
   draw() {
     const { rtl, view, compared, archived } = this.layout;
@@ -722,7 +725,7 @@ export class Engine {
     }
     this.veil?.style.setProperty('opacity', (1 - bare ** 2).toFixed(3));
     if (view !== 'compare' || !this.lay) return;
-    this.lay.style.setProperty('--o', this.waits ? '0' : '1');
+    this.lay.toggleAttribute('data-waits', this.waits);
     if (this.rows) {
       // The rows come up after the small cards, below which they stand.
       const low =
@@ -732,18 +735,21 @@ export class Engine {
     }
     this.lay.style.setProperty('clip-path', 'none');
     this.lay.toggleAttribute('data-moves', this.offsets.size > 0);
-    // What is written on a long card is as wide as the card, and ends where that does.
-    for (const [index, id] of compared.entries()) {
-      const box = shown.get(id)!;
-      const { x, y, h, s } = box;
-      const size = this.share(box);
-      const pixels = {
-        x: `${((x - this.column(index)) * side).toFixed(2)}px`,
-        y: `${(y + h * s - (BAR + 4 + this.top + this.head) - size * (this.tall - this.head)).toFixed(2)}px`,
-        s: size.toFixed(4),
-        v: this.taken?.id === id ? 'hidden' : 'visible',
-      };
-      for (const [name, value] of Object.entries(pixels)) this.lay.style.setProperty(`--${name}-${id}`, value);
+    if (this.waits) return;
+    // What is written on a long card is as wide as the card, and ends where that does. Each cell is told by itself: what the whole table
+    // hands down would have the browser go through all that is written in it on every frame.
+    const places = new Map(
+      compared.map((id, index) => {
+        const box = shown.get(id)!;
+        const size = this.share(box);
+        const x = (box.x - this.column(index)) * side;
+        const y = box.y + box.h * box.s - (BAR + 4 + this.top + this.head) - size * (this.tall - this.head);
+        return [id, `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${size.toFixed(4)})`];
+      }),
+    );
+    for (const { style, dataset } of this.cellsIn(this.lay)) {
+      style.transform = places.get(dataset.of!) ?? '';
+      style.visibility = this.taken?.id === dataset.of ? 'hidden' : '';
     }
   }
   private share({ w, s }: Box) {
